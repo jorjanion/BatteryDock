@@ -112,7 +112,12 @@ impl SystemTray {
 
         // Language quick switcher: one entry per supported locale, using each
         // language's own native name so the list stays readable in any locale.
-        let language_submenu = Submenu::new("🌐 Language", true);
+        // Like the entries above, the label drops its emoji on macOS.
+        #[cfg(target_os = "macos")]
+        let language_label = "Language";
+        #[cfg(not(target_os = "macos"))]
+        let language_label = "🌐 Language";
+        let language_submenu = Submenu::new(language_label, true);
         let mut language_item_ids: Vec<(MenuId, Language)> = Vec::new();
         for &lang in Language::ALL {
             let item = MenuItem::new(lang.display_name(), true, None);
