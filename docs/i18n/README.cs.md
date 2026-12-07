@@ -29,6 +29,7 @@
 <a href="README.pl.md">Polski</a> ·
 <a href="README.sv.md">Svenska</a> ·
 <b>Čeština</b> ·
+<a href="README.sk.md">Slovenčina</a> ·
 <a href="README.ru.md">Русский</a> ·
 <a href="README.uk.md">Українська</a> ·
 <a href="README.tr.md">Türkçe</a> ·
@@ -101,7 +102,7 @@ Pokud používáte bezdrátovou myš jedné značky, sluchátka druhé a k tomu 
       </td>
       <td align="center" valign="top" width="33%">
         <img src="../screenshots/settings-customization.jpg" alt="BatteryDock Customization settings v1.0.0" /><br />
-        <sub><b>Přizpůsobení</b>: Motivy Liquid Glass / Tmavý / Světlý / Systémový, herní HUD, klávesová zkratka a 21 jazyků.</sub>
+        <sub><b>Přizpůsobení</b>: Motivy Liquid Glass / Tmavý / Světlý / Systémový, herní HUD, klávesová zkratka a 22 jazyků.</sub>
       </td>
     </tr>
   </table>
@@ -134,7 +135,7 @@ Pokud používáte bezdrátovou myš jedné značky, sluchátka druhé a k tomu 
 - **Výdrž a režim spánku:** Odhaduje zbývající čas nebo dobu do plného nabití a detekuje neaktivní zařízení.
 - **Upozornění na nízkou, kritickou a 100% baterii:** Globální i vlastní prahy, ztlumení, jemný zvuk a oznámení Windows.
 
-### 21 vestavěných jazyků
+### 22 vestavěných jazyků
 - Při prvním spuštění automaticky rozpozná jazyk Windows (jinak použije angličtinu).
 - Na vyžádání načítá nativní písma Windows pro ostré vykreslení všech abeced.
 
