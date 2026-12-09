@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.3.0] - 2026-12-09
+
+BatteryDock 1.3.0 adds native support for Telink 2.4 GHz wireless mice, introduces Slovak as the 22nd built-in language, and adds a quick language switcher directly in the system tray menu.
+
+### Added
+- **Telink 2.4 GHz Wireless Mouse Support (#8)**: Added `TelinkCollector` for Telink `248A:FA02` wireless mouse receivers (such as the SVEN RX-G980W and Niceboy MW400) using 33-byte HID report `0x05` queries (`24 FA 48`) with voltage-to-percentage decoding, charging detection, and sleep/off filtering.
+- **Slovak Localization (22nd Language) (#5)**: Added full Slovak (`Slovenčina`) UI translation, Windows `sk-SK` (`0x041B`) and macOS `sk` auto-detection, and a complete Slovak README translation (contributed by @Swellzyo192).
+- **System Tray Language Switcher (#5)**: Added a quick **Language** submenu in the system tray / macOS Menu Bar to switch languages live without opening Settings (contributed by @Swellzyo192).
+
+---
+
 ## [1.2.0] - 2026-12-04
 
 BatteryDock 1.2.0 expands native wireless peripheral support with new vendor HID collectors for Razer BlackShark V2 Pro headsets and VXE / ATK / Beken wireless mice.
