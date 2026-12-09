@@ -11,6 +11,7 @@ use super::macos_iokit::AppleIokitCollector;
 use super::nintendo::NintendoCollector;
 use super::razer::RazerCollector;
 use super::razer_pa::RazerPaCollector;
+use super::telink::TelinkCollector;
 use super::vxe_atk::{AtkSplitCollector, VxeAtkCollector};
 #[cfg(windows)]
 use super::xinput::XInputCollector;
@@ -60,6 +61,7 @@ impl BatteryEngine {
                 // Split-channel ATK receivers answer on a separate 0xFF01 collection, so the
                 // interrupt-only collector above closes their command handle without a reply.
                 Box::new(AtkSplitCollector::new()),
+                Box::new(TelinkCollector::new()),
                 Box::new(GenericHidCollector::new()),
                 Box::new(AudioHeadsetCollector::new()),
                 #[cfg(windows)]
