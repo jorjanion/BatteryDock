@@ -1,0 +1,35 @@
+[package]
+name = "batterydock-core"
+version = "0.1.0"
+edition = "2021"
+authors = ["jorjanion"]
+description = "Cross-platform peripheral battery detection and polling engine (Logitech HID++, Razer, Bluetooth GATT, DualSense, Nintendo, Xbox/XInput, VXE/ATK, headsets, Apple IOKit)"
+license = "MIT"
+repository = "https://github.com/jorjanion/BatteryDock"
+readme = "README.md"
+keywords = ["battery", "hid", "bluetooth", "peripherals", "hardware"]
+categories = ["hardware-support", "os::windows-apis", "os::macos-apis"]
+
+[dependencies]
+hidapi = "2.6"
+serde = { version = "1.0", features = ["derive"] }
+toml = "0.8"
+crossbeam-channel = "0.5"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_UI_Input_XboxController",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Devices_Bluetooth",
+    "Devices_Bluetooth_GenericAttributeProfile",
+    "Devices_Enumeration",
+    "Devices_Power",
+    "Gaming_Input",
+    "System_Power",
+    "Foundation",
+    "Foundation_Collections",
+    "Storage_Streams",
+    "implement",
+] }
+windows-core = "0.58"

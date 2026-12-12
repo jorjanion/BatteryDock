@@ -1,3 +1,7 @@
+[workspace]
+members = [".", "crates/batterydock-core"]
+resolver = "2"
+
 [package]
 name = "battery-dock"
 version = "1.3.0"
