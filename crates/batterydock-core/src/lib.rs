@@ -124,6 +124,7 @@ pub enum BatterySource {
     VxeAtkHid,
     AtkSplitHid,
     TelinkHid,
+    NearlinkHid,
     SteelSeriesHid,
     CorsairHid,
     GenericHid,
@@ -145,6 +146,7 @@ impl BatterySource {
             BatterySource::VxeAtkHid => "VXE / ATK Wireless Mouse",
             BatterySource::AtkSplitHid => "ATK Split-Channel Wireless Mouse",
             BatterySource::TelinkHid => "Telink 2.4 GHz Wireless",
+            BatterySource::NearlinkHid => "NearLink Wireless",
             BatterySource::SteelSeriesHid => "SteelSeries Quantum Wireless",
             BatterySource::CorsairHid => "Corsair SLIPSTREAM",
             BatterySource::GenericHid => "Universal HID Battery",
@@ -252,6 +254,7 @@ pub mod history;
 pub mod intelligence;
 pub mod logitech_hidpp;
 pub mod macos_iokit;
+pub mod nearlink;
 pub mod nintendo;
 pub mod razer;
 pub mod razer_pa;

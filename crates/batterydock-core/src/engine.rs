@@ -8,6 +8,7 @@ use super::intelligence::BatteryIntelligence;
 use super::logitech_hidpp::LogitechHidppCollector;
 #[cfg(target_os = "macos")]
 use super::macos_iokit::AppleIokitCollector;
+use super::nearlink::NearlinkCollector;
 use super::nintendo::NintendoCollector;
 use super::razer::RazerCollector;
 use super::razer_pa::RazerPaCollector;
@@ -84,6 +85,7 @@ pub fn default_collectors() -> Vec<Box<dyn BatteryCollector>> {
         // interrupt-only collector above closes their command handle without a reply.
         Box::new(AtkSplitCollector::new()),
         Box::new(TelinkCollector::new()),
+        Box::new(NearlinkCollector::new()),
         Box::new(GenericHidCollector::new()),
         Box::new(AudioHeadsetCollector::new()),
         #[cfg(windows)]

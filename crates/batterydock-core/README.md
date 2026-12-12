@@ -8,6 +8,7 @@ Cross-platform peripheral battery detection and polling engine extracted from [B
 - **Razer** (HyperSpeed Wireless and BlackShark PA receivers)
 - **VXE / ATK** (2.4 GHz and split-channel wireless mice)
 - **Telink** 2.4 GHz wireless peripherals
+- **AJAZZ / NearLink** (`VID_7768` wireless dongles and wired USB mode)
 - **Bluetooth LE GATT & Windows PnP** (Windows)
 - **Xbox / XInput & Windows.Gaming.Input** (Windows)
 - **PlayStation DualSense / DualShock** over USB/Bluetooth HID
