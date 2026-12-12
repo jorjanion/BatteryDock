@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.4.0] - 2026-12-12
+
+BatteryDock 1.4.0 adds native support for AJAZZ / NearLink wireless mice and extracts the peripheral battery engine into a reusable `batterydock-core` Rust crate.
+
+### Added
+- **AJAZZ / NearLink Wireless Mouse Support (#10)**: Added `NearlinkCollector` for `VID_7768` NearLink receivers and wired USB mode (including the AJAZZ AJ179 NL-L `642D`/`6D2D` and AJAZZ AJ159 NL `6426`/`6D26`), passively listening for autonomous 64-byte HID reports on `UsagePage=0xFFB2` (`06 FA 03` battery/charging and `06 FA 02` wireless link status) with unified canonical IDs across wireless and wired transitions (capture provided by @quehole).
+- **Reusable `batterydock-core` Crate**: Extracted the cross-platform peripheral battery detection, polling engine, history store, and intelligence logic into the standalone `crates/batterydock-core` workspace crate.
+
+---
+
 ## [1.3.0] - 2026-12-09
 
 BatteryDock 1.3.0 adds native support for Telink 2.4 GHz wireless mice, introduces Slovak as the 22nd built-in language, and adds a quick language switcher directly in the system tray menu.

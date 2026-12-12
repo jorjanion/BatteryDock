@@ -14,7 +14,7 @@
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20macOS-0078D6?style=flat-square)](https://github.com/jorjanion/BatteryDock)
 [![Rust](https://img.shields.io/badge/Built%20with-Rust-orange?style=flat-square&logo=rust)](https://www.rust-lang.org/)
 
-[Stiahnuť v1.3.0](https://github.com/jorjanion/BatteryDock/releases/latest) · [Nahlásiť chybu](https://github.com/jorjanion/BatteryDock/issues/new) · [Požiadať o podporu zariadenia](https://github.com/jorjanion/BatteryDock/issues/new?template=device-support.md) · [Zmeny](../../CHANGELOG.md)
+[Stiahnuť v1.4.0](https://github.com/jorjanion/BatteryDock/releases/latest) · [Nahlásiť chybu](https://github.com/jorjanion/BatteryDock/issues/new) · [Požiadať o podporu zariadenia](https://github.com/jorjanion/BatteryDock/issues/new?template=device-support.md) · [Zmeny](../../CHANGELOG.md)
 
 <br />
 
