@@ -1,7 +1,7 @@
 pub mod audio;
 pub mod toast;
 
-use crate::battery::DeviceBattery;
+use batterydock_core::DeviceBattery;
 use crate::config::AppConfig;
 use std::collections::{HashMap, HashSet};
 
@@ -136,7 +136,7 @@ impl NotificationManager {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::battery::{BatterySource, DeviceType};
+    use batterydock_core::{BatterySource, DeviceType};
 
     #[test]
     fn test_notification_alert_logic() {

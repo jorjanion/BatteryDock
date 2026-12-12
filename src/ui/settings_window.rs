@@ -1,4 +1,4 @@
-use crate::battery::DeviceBattery;
+use batterydock_core::DeviceBattery;
 use crate::config::{AppConfig, DockPositionMode};
 use crate::notifications::audio;
 
@@ -55,7 +55,7 @@ impl SettingsWindow {
 
     fn paint_battery_sparkline(
         ui: &mut egui::Ui,
-        points: &[crate::battery::history::BatteryPoint],
+        points: &[batterydock_core::BatteryPoint],
         current_pct: u8,
         is_charging: bool,
         low_thresh: u8,
@@ -201,7 +201,7 @@ impl SettingsWindow {
         active_tab: &mut SettingsTab,
         config: &mut AppConfig,
         devices: &[DeviceBattery],
-        history: &crate::battery::history::BatteryHistoryStore,
+        history: &batterydock_core::BatteryHistoryStore,
         on_refresh: impl FnOnce(),
     ) {
         let mut should_refresh = false;
@@ -314,7 +314,7 @@ impl SettingsWindow {
                             crate::ui::icons::DevicePainter::paint_device_icon(
                                 ui.painter(),
                                 icon_rect,
-                                crate::battery::DeviceType::Unknown,
+                                batterydock_core::DeviceType::Unknown,
                                 egui::Color32::from_white_alpha(120),
                             );
                             ui.add_space(8.0);
@@ -1218,9 +1218,7 @@ impl SettingsWindow {
                     ui.horizontal(|ui| {
                         if ui.button(lang.copy_diagnostics_button()).clicked() {
                             let report =
-                                crate::battery::diagnostics::build_hardware_diagnostics_report(
-                                    devices,
-                                );
+                                crate::battery_service::build_app_diagnostics_report(devices);
                             ui.ctx().copy_text(report);
                             ui.data_mut(|d| d.insert_temp(diag_copied_id, now_t + 3.0));
                         }
@@ -1311,9 +1309,9 @@ fn set_run_at_startup(enable: bool) -> Result<(), ()> {
 
 pub struct SettingsApp {
     config: AppConfig,
-    engine: crate::battery::engine::BatteryEngine,
+    engine: batterydock_core::BatteryEngine,
     devices: Vec<DeviceBattery>,
-    history: crate::battery::history::BatteryHistoryStore,
+    history: batterydock_core::BatteryHistoryStore,
     is_open: bool,
     last_config_reload: std::time::Instant,
     last_history_reload: std::time::Instant,
@@ -1324,14 +1322,15 @@ impl SettingsApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let config = AppConfig::load();
         crate::i18n::configure_egui_fonts(&cc.egui_ctx, config.language, true);
-        let engine = crate::battery::engine::BatteryEngine::start(std::time::Duration::from_secs(
-            config.poll_interval_secs,
-        ));
+        let engine = crate::battery_service::start_app_engine(
+            std::time::Duration::from_secs(config.poll_interval_secs),
+            false,
+        );
         let devices = engine
             .receiver()
             .recv_timeout(std::time::Duration::from_millis(350))
             .unwrap_or_default();
-        let history = crate::battery::history::BatteryHistoryStore::load();
+        let history = crate::battery_service::load_app_history();
         Self {
             config,
             engine,
@@ -1349,7 +1348,7 @@ impl SettingsApp {
         sync_external_config_if_due(&mut self.config, &mut self.last_config_reload, &path);
         if self.last_history_reload.elapsed() >= std::time::Duration::from_secs(5) {
             self.last_history_reload = std::time::Instant::now();
-            self.history = crate::battery::history::BatteryHistoryStore::load();
+            self.history = crate::battery_service::load_app_history();
         }
     }
 }

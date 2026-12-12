@@ -1,4 +1,4 @@
-use crate::battery::{DeviceBattery, DeviceType};
+use batterydock_core::{DeviceBattery, DeviceType};
 use crate::config::{AppConfig, DockPositionMode};
 use crate::ui::icons::DevicePainter;
 use crate::ui::taskbar::{
@@ -668,7 +668,7 @@ impl DockOverlay {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::battery::BatterySource;
+    use batterydock_core::BatterySource;
     use crate::i18n::Language;
     use egui::Rect;
 

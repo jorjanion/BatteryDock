@@ -1,4 +1,4 @@
-use crate::battery::DeviceType;
+use batterydock_core::DeviceType;
 use egui::{Color32, Pos2, Rect, Stroke, StrokeKind, Vec2};
 
 pub struct DevicePainter;

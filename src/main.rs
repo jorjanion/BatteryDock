@@ -1,6 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-mod battery;
+mod battery_service;
 pub mod config;
 pub mod i18n;
 mod notifications;
@@ -8,8 +8,7 @@ pub mod platform;
 mod ui;
 pub mod updater;
 
-use battery::engine::BatteryEngine;
-use battery::DeviceBattery;
+use batterydock_core::{BatteryEngine, DeviceBattery};
 use config::{AppConfig, DockPositionMode, OverlayCorner, OverlayHotkey};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
@@ -417,7 +416,7 @@ impl BatteryDockApp {
         // Immediately enforce overlay styles, initial taskbar rect, Z-order, and fullscreen check before frame 1
         sync_dock_window_once(&sync, None, None);
 
-        let engine = BatteryEngine::start_with_notifications(
+        let engine = battery_service::start_app_engine(
             Duration::from_secs(config.poll_interval_secs.max(1)),
             true,
         );

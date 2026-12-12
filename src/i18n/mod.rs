@@ -537,17 +537,17 @@ impl Language {
     }
 
     #[allow(dead_code)]
-    pub fn device_type_name(&self, dt: &crate::battery::DeviceType) -> &'static str {
+    pub fn device_type_name(&self, dt: &batterydock_core::DeviceType) -> &'static str {
         let s = self.strings();
         match dt {
-            crate::battery::DeviceType::Headset => s.dt_headset,
-            crate::battery::DeviceType::Mouse => s.dt_mouse,
-            crate::battery::DeviceType::Keyboard => s.dt_keyboard,
-            crate::battery::DeviceType::Gamepad => s.dt_gamepad,
-            crate::battery::DeviceType::VRHeadset => s.dt_vr,
-            crate::battery::DeviceType::Wheel => s.dt_wheel,
-            crate::battery::DeviceType::Camera => s.dt_camera,
-            crate::battery::DeviceType::Unknown => s.dt_unknown,
+            batterydock_core::DeviceType::Headset => s.dt_headset,
+            batterydock_core::DeviceType::Mouse => s.dt_mouse,
+            batterydock_core::DeviceType::Keyboard => s.dt_keyboard,
+            batterydock_core::DeviceType::Gamepad => s.dt_gamepad,
+            batterydock_core::DeviceType::VRHeadset => s.dt_vr,
+            batterydock_core::DeviceType::Wheel => s.dt_wheel,
+            batterydock_core::DeviceType::Camera => s.dt_camera,
+            batterydock_core::DeviceType::Unknown => s.dt_unknown,
         }
     }
 

@@ -223,6 +223,16 @@ impl AppConfig {
         }
     }
 
+    pub fn history_path() -> PathBuf {
+        if let Some(proj_dirs) = directories::ProjectDirs::from("com", "jorjanion", "BatteryDock") {
+            let config_dir = proj_dirs.config_dir();
+            let _ = fs::create_dir_all(config_dir);
+            config_dir.join("history.toml")
+        } else {
+            PathBuf::from("history.toml")
+        }
+    }
+
     pub fn try_load_from_path(path: &Path) -> Option<Self> {
         let content = fs::read_to_string(path).ok()?;
         toml::from_str(&content).ok()

@@ -1,4 +1,4 @@
-use crate::battery::{DeviceBattery, DeviceType};
+use batterydock_core::{DeviceBattery, DeviceType};
 use crate::i18n::Language;
 use tray_icon::menu::{Menu, MenuId, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
@@ -242,7 +242,7 @@ impl SystemTray {
 #[cfg(target_os = "macos")]
 mod macos_tray_bridge {
     use super::SystemTray;
-    use crate::battery::DeviceBattery;
+    use batterydock_core::DeviceBattery;
     use std::cell::RefCell;
     use std::sync::{Mutex, OnceLock};
 
