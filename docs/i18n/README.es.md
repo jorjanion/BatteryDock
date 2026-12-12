@@ -200,7 +200,7 @@ Requisitos: Windows 10/11 (toolchain MSVC) o macOS (Xcode Command Line Tools), a
 ```powershell
 git clone https://github.com/jorjanion/BatteryDock.git
 cd BatteryDock
-cargo test --locked
+cargo test --workspace --locked
 cargo build --release --locked
 .\target\release\battery-dock.exe
 ```
@@ -209,11 +209,44 @@ cargo build --release --locked
 ```bash
 git clone https://github.com/jorjanion/BatteryDock.git
 cd BatteryDock
-cargo test --locked
+cargo test --workspace --locked
 cargo build --release --locked
 ./target/release/battery-dock
 ```
 *(Para empaquetar el paquete `.app` universal y el `.dmg` en macOS, ejecuta `./scripts/package_macos.sh` con los targets `aarch64-apple-darwin` y `x86_64-apple-darwin` instalados.)*
+
+---
+
+## Para desarrolladores: `batterydock-core`
+
+Si quieres usar el motor de detección y lectura de batería de BatteryDock en tu propia aplicación Rust o overlay, tienes toda la lógica disponible como crate independiente en [`crates/batterydock-core`](../../crates/batterydock-core/README.md), sin dependencias de UI, ventanas ni bandeja del sistema.
+
+Incluye todos los colectores de hardware (Logitech HID++, Razer, VXE/ATK, Telink, Bluetooth GATT/PnP, XInput, DualSense, Nintendo, auriculares, HID genérico y Apple IOKit), el worker HID compartido, `BatteryEngine`, historial, estimación de autonomía y diagnósticos de hardware.
+
+Añádelo en tu `Cargo.toml`:
+
+```toml
+[dependencies]
+batterydock-core = { git = "https://github.com/jorjanion/BatteryDock" }
+```
+
+Ejemplo mínimo:
+
+```rust
+use batterydock_core::poll_once;
+
+fn main() {
+    let snapshot = poll_once();
+    for dev in snapshot.devices {
+        println!(
+            "{} ({:?}): {}% (charging: {})",
+            dev.name, dev.device_type, dev.percentage, dev.is_charging
+        );
+    }
+}
+```
+
+Para sondeo continuo en segundo plano con `BatteryEngine::start`, hooks personalizados y utilidades de diagnóstico, consulta [`crates/batterydock-core/README.md`](../../crates/batterydock-core/README.md).
 
 ---
 
@@ -223,7 +256,7 @@ BatteryDock es open source y crece gracias a la comunidad. Cualquier aporte, rep
 
 - **¿No aparece tu dispositivo?** Abre una **[petición de soporte de dispositivo](https://github.com/jorjanion/BatteryDock/issues/new?template=device-support.md)**. Para hacerlo facilísimo, entra en **Ajustes > Personalización > Copiar diagnóstico de hardware** y pega el informe anónimo en el issue (solo incluye VID/PID/UsagePage y nodos Bluetooth sin números de serie ni direcciones MAC).
 - **¿Encontraste un fallo o tienes una idea?** Abre un **[Issue](https://github.com/jorjanion/BatteryDock/issues)** indicando tu versión del sistema operativo (Windows o macOS) y cómo reproducirlo.
-- **¿Quieres añadir una marca, protocolo o función?** Las Pull Requests son bienvenidas. Haz fork del repositorio, ejecuta `cargo test --locked` y `cargo clippy --locked`, y abre tu PR.
+- **¿Quieres añadir una marca, protocolo o función?** Las Pull Requests son bienvenidas. Haz fork del repositorio, ejecuta `cargo test --workspace --locked` y `cargo clippy --workspace --locked`, y abre tu PR.
 
 ---
 
