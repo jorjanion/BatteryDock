@@ -648,6 +648,18 @@ impl Language {
 
     pub fn status_nominal(&self, count: usize) -> String {
         let s = self.strings();
+        if *self == Language::Russian {
+            let mod10 = count % 10;
+            let mod100 = count % 100;
+            let suffix = if mod10 == 1 && mod100 != 11 {
+                "активное устройство"
+            } else if (2..=4).contains(&mod10) && !(12..=14).contains(&mod100) {
+                "активных устройства"
+            } else {
+                "активных устройств"
+            };
+            return format!("{} • {count} {suffix}", s.status_nominal_prefix);
+        }
         format!("{} • {count} {}", s.status_nominal_prefix, s.status_nominal_suffix)
     }
 
@@ -847,6 +859,16 @@ mod tests {
             es.heading_connected_devices(2),
             "Dispositivos conectados (2)"
         );
+
+        assert_eq!(Language::Russian.status_nominal(0), "Всё в норме • 0 активных устройств");
+        assert_eq!(Language::Russian.status_nominal(1), "Всё в норме • 1 активное устройство");
+        assert_eq!(Language::Russian.status_nominal(2), "Всё в норме • 2 активных устройства");
+        assert_eq!(Language::Russian.status_nominal(3), "Всё в норме • 3 активных устройства");
+        assert_eq!(Language::Russian.status_nominal(4), "Всё в норме • 4 активных устройства");
+        assert_eq!(Language::Russian.status_nominal(5), "Всё в норме • 5 активных устройств");
+        assert_eq!(Language::Russian.status_nominal(11), "Всё в норме • 11 активных устройств");
+        assert_eq!(Language::Russian.status_nominal(21), "Всё в норме • 21 активное устройство");
+        assert_eq!(Language::Russian.status_nominal(22), "Всё в норме • 22 активных устройства");
 
         // Verify all 22 languages have valid non-empty strings and positive dock widths
         assert_eq!(Language::ALL.len(), 22);
