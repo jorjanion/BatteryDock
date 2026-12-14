@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.5.0] - 2026-12-14
+
+BatteryDock 1.5.0 adds native 2.4 GHz battery support for IO by Red Square / Sonix HFD wireless keyboards and improves Russian UI translations and pluralization.
+
+### Added
+- **Sonix / HFD 2.4 GHz Wireless Keyboard Support (#11)**: Added `SonixHfdCollector` for `VID_0C45` wireless keyboard receivers (`0C45:FEFE` and `0C45:FDFD`, including the IO by Red Square Type 68 Magnetic Pro WH 2.4G, IO Type 68/84 Pro, and Alumix 104 WL) using 64-byte `GET_DEVICE_INFO` (`0x10`) HID queries on `UsagePage=0xFF60 / Usage=0x0061`, with charging state detection and `55 FC 06` sleep/link-lost handling.
+- **Bluetooth Device Type Recognition (#11)**: Added name-based icon hints for Dark Project HS6 Pro headsets and IO / Red Square Type 68, Type 84, and Alumix keyboards when connected over Bluetooth.
+
+### Fixed
+- **Russian Localization & Pluralization (#11)**: Fixed Russian pluralization in the status header (`1 активное устройство`, `2/3/4 активных устройства`, `5+ активных устройств`), renamed the Customization tab from `Настройка` to `Персонализация`, removed redundant wording in remaining time (`Время работы:`), and polished minor wording and `ё` consistency (reported by @flou666).
+
+---
+
 ## [1.4.0] - 2026-12-12
 
 BatteryDock 1.4.0 adds native support for AJAZZ / NearLink wireless mice and extracts the peripheral battery engine into a reusable `batterydock-core` Rust crate.
