@@ -12,6 +12,7 @@ use super::nearlink::NearlinkCollector;
 use super::nintendo::NintendoCollector;
 use super::razer::RazerCollector;
 use super::razer_pa::RazerPaCollector;
+use super::sonix_hfd::SonixHfdCollector;
 use super::telink::TelinkCollector;
 use super::vxe_atk::{AtkSplitCollector, VxeAtkCollector};
 #[cfg(windows)]
@@ -85,6 +86,7 @@ pub fn default_collectors() -> Vec<Box<dyn BatteryCollector>> {
         // interrupt-only collector above closes their command handle without a reply.
         Box::new(AtkSplitCollector::new()),
         Box::new(TelinkCollector::new()),
+        Box::new(SonixHfdCollector::new()),
         Box::new(NearlinkCollector::new()),
         Box::new(GenericHidCollector::new()),
         Box::new(AudioHeadsetCollector::new()),

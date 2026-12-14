@@ -50,6 +50,8 @@ impl DeviceType {
             || lower.contains("blackshark")
             || lower.contains("arctis")
             || lower.contains("cloud")
+            || lower.contains("hs6")
+            || lower.contains("dark project")
         {
             DeviceType::Headset
         } else if lower.contains("mouse")
@@ -74,6 +76,9 @@ impl DeviceType {
             || lower.contains("blackwidow")
             || lower.contains("huntsman")
             || lower.contains("apex")
+            || lower.contains("type 68")
+            || lower.contains("type 84")
+            || lower.contains("alumix")
         {
             DeviceType::Keyboard
         } else if lower.contains("controller")
@@ -124,6 +129,7 @@ pub enum BatterySource {
     VxeAtkHid,
     AtkSplitHid,
     TelinkHid,
+    SonixHfdHid,
     NearlinkHid,
     SteelSeriesHid,
     CorsairHid,
@@ -146,6 +152,7 @@ impl BatterySource {
             BatterySource::VxeAtkHid => "VXE / ATK Wireless Mouse",
             BatterySource::AtkSplitHid => "ATK Split-Channel Wireless Mouse",
             BatterySource::TelinkHid => "Telink 2.4 GHz Wireless",
+            BatterySource::SonixHfdHid => "Sonix / HFD 2.4 GHz Keyboard",
             BatterySource::NearlinkHid => "NearLink Wireless",
             BatterySource::SteelSeriesHid => "SteelSeries Quantum Wireless",
             BatterySource::CorsairHid => "Corsair SLIPSTREAM",
@@ -258,6 +265,7 @@ pub mod nearlink;
 pub mod nintendo;
 pub mod razer;
 pub mod razer_pa;
+pub mod sonix_hfd;
 pub mod telink;
 pub mod vxe_atk;
 #[cfg(windows)]
@@ -318,6 +326,14 @@ mod tests {
         assert_eq!(
             DeviceType::guess_from_name("Meta Quest 3"),
             DeviceType::VRHeadset
+        );
+        assert_eq!(
+            DeviceType::guess_from_name("HS6 PRO"),
+            DeviceType::Headset
+        );
+        assert_eq!(
+            DeviceType::guess_from_name("Type 68 Magnetic Pro WH 2.4G"),
+            DeviceType::Keyboard
         );
         assert_eq!(DeviceType::Headset.display_name(), "Headset");
         assert_eq!(DeviceType::VRHeadset.display_name(), "VR Headset");
