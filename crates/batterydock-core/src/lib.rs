@@ -280,7 +280,8 @@ pub use engine::{
 };
 pub use history::{BatteryHistoryStore, BatteryPoint};
 pub use intelligence::{
-    get_system_idle_seconds, BatteryIntelligence, DeviceStateTracker, HistorySample,
+    get_system_idle_seconds, is_audio_playback_active, BatteryIntelligence, DeviceStateTracker,
+    HistorySample,
 };
 
 #[cfg(test)]

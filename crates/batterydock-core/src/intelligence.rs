@@ -41,36 +41,77 @@ impl DeviceStateTracker {
         percentage: u8,
         is_charging: bool,
         dev_type: DeviceType,
-        _source: BatterySource,
+        source: BatterySource,
     ) {
-        let now = Instant::now();
+        let system_idle_secs = get_system_idle_seconds().unwrap_or(0);
+        self.update_with_context(
+            Instant::now(),
+            percentage,
+            is_charging,
+            dev_type,
+            source,
+            system_idle_secs,
+            || is_audio_playback_active().unwrap_or(false),
+        );
+    }
 
-        // 1. If battery percentage or charging status changed, peripheral is actively reporting
-        if percentage != self.last_percentage || is_charging != self.last_charging {
+    fn update_with_context(
+        &mut self,
+        now: Instant,
+        percentage: u8,
+        is_charging: bool,
+        dev_type: DeviceType,
+        source: BatterySource,
+        system_idle_secs: u64,
+        audio_playback_active: impl FnOnce() -> bool,
+    ) {
+        // 1. If battery percentage or charging status changed, or device is charging, it is active
+        if percentage != self.last_percentage || is_charging != self.last_charging || is_charging {
             self.last_active = now;
             self.is_asleep = false;
         }
 
-        // 2. Query Windows system-wide user input idle time
-        let system_idle_secs = get_system_idle_seconds().unwrap_or(0);
-
-        // Input peripherals (Mouse, Keyboard, Gamepad)
-        match dev_type {
-            DeviceType::Mouse | DeviceType::Keyboard | DeviceType::Gamepad => {
-                if system_idle_secs < 120 {
-                    // User was active in the last 2 minutes -> awake
+        // 2. Sleep detection heuristic
+        if !is_charging {
+            match dev_type {
+                DeviceType::Mouse | DeviceType::Keyboard | DeviceType::Gamepad => {
+                    if system_idle_secs < 120 {
+                        // User was active in the last 2 minutes -> awake
+                        self.last_active = now;
+                        self.is_asleep = false;
+                    } else if system_idle_secs >= 300 {
+                        // System has been idle for >= 5 minutes without charging -> sleep mode
+                        self.is_asleep = true;
+                    }
+                }
+                _ if is_bluetooth_source(source) => {
+                    // Connected Bluetooth devices disappear when powered off or disconnected.
+                    // Never mark them asleep solely because quantized battery percentage hasn't changed.
                     self.last_active = now;
                     self.is_asleep = false;
-                } else if !is_charging && system_idle_secs >= 300 {
-                    // System has been idle for >= 5 minutes without charging -> sleep mode
-                    self.is_asleep = true;
                 }
-            }
-            _ => {
-                // Headsets, webcams, VR, etc.
-                if !is_charging && now.duration_since(self.last_active) >= Duration::from_secs(1200)
-                {
-                    self.is_asleep = true;
+                DeviceType::Headset => {
+                    // Non-Bluetooth headsets (e.g. 2.4 GHz USB dongles):
+                    // Keep awake while the user is active (skipping audio COM check) or while audio is playing.
+                    if system_idle_secs < 120 || audio_playback_active() {
+                        self.last_active = now;
+                        self.is_asleep = false;
+                    } else if system_idle_secs >= 1200
+                        && now.duration_since(self.last_active) >= Duration::from_secs(1200)
+                    {
+                        self.is_asleep = true;
+                    }
+                }
+                _ => {
+                    // Other non-Bluetooth peripherals (VR, Wheel, Camera, Unknown)
+                    if system_idle_secs < 120 {
+                        self.last_active = now;
+                        self.is_asleep = false;
+                    } else if system_idle_secs >= 1200
+                        && now.duration_since(self.last_active) >= Duration::from_secs(1200)
+                    {
+                        self.is_asleep = true;
+                    }
                 }
             }
         }
@@ -196,19 +237,91 @@ impl BatteryIntelligence {
     }
 
     pub fn process(&mut self, devices: &mut [DeviceBattery]) {
+        let now = Instant::now();
+        let system_idle_secs = get_system_idle_seconds().unwrap_or(0);
+        let mut cached_audio_active: Option<bool> = None;
+
         for dev in devices.iter_mut() {
             let tracker = self
                 .trackers
                 .entry(dev.id.clone())
                 .or_insert_with(|| DeviceStateTracker::new(dev.percentage, dev.is_charging));
 
-            tracker.update(dev.percentage, dev.is_charging, dev.device_type, dev.source);
+            tracker.update_with_context(
+                now,
+                dev.percentage,
+                dev.is_charging,
+                dev.device_type,
+                dev.source,
+                system_idle_secs,
+                || {
+                    *cached_audio_active
+                        .get_or_insert_with(|| is_audio_playback_active().unwrap_or(false))
+                },
+            );
 
             dev.is_asleep = tracker.is_asleep;
             dev.estimated_minutes_left =
                 tracker.estimate_minutes(dev.percentage, dev.is_charging, dev.device_type);
         }
     }
+}
+
+fn is_bluetooth_source(source: BatterySource) -> bool {
+    matches!(
+        source,
+        BatterySource::BluetoothGatt | BatterySource::WindowsPnp
+    )
+}
+
+#[cfg(windows)]
+pub fn is_audio_playback_active() -> Option<bool> {
+    use windows::Win32::Foundation::{RPC_E_CHANGED_MODE, S_FALSE, S_OK};
+    use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
+    use windows::Win32::Media::Audio::{
+        eRender, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
+    };
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
+    };
+
+    unsafe {
+        let init_hr = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let should_uninit = init_hr == S_OK || init_hr == S_FALSE;
+        if !should_uninit && init_hr != RPC_E_CHANGED_MODE {
+            return None;
+        }
+
+        let result = (|| -> windows::core::Result<bool> {
+            let enumerator: IMMDeviceEnumerator =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let collection = enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+            let count = collection.GetCount()?;
+            for idx in 0..count {
+                if let Ok(device) = collection.Item(idx) {
+                    if let Ok(meter) = device.Activate::<IAudioMeterInformation>(CLSCTX_ALL, None) {
+                        if let Ok(peak) = meter.GetPeakValue() {
+                            if peak > 0.0001 {
+                                return Ok(true);
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(false)
+        })();
+
+        if should_uninit {
+            CoUninitialize();
+        }
+
+        result.ok()
+    }
+}
+
+#[cfg(not(windows))]
+pub fn is_audio_playback_active() -> Option<bool> {
+    None
 }
 
 #[cfg(windows)]
@@ -260,5 +373,170 @@ mod tests {
 
         let full = tracker.estimate_minutes(100, true, DeviceType::Mouse);
         assert_eq!(full, Some(0));
+    }
+
+    #[test]
+    fn test_bluetooth_headset_quantized_battery_stays_awake_over_20_mins() {
+        for source in [BatterySource::BluetoothGatt, BatterySource::WindowsPnp] {
+            let mut tracker = DeviceStateTracker::new(80, false);
+            let start = tracker.last_active;
+
+            // Active user, constant 80% for 10 minutes
+            tracker.update_with_context(
+                start + Duration::from_secs(600),
+                80,
+                false,
+                DeviceType::Headset,
+                source,
+                15,
+                || false,
+            );
+            assert!(!tracker.is_asleep);
+
+            // Idle user, constant 80% for 35 minutes (no audio check needed for BT)
+            tracker.update_with_context(
+                start + Duration::from_secs(2100),
+                80,
+                false,
+                DeviceType::Headset,
+                source,
+                1500,
+                || false,
+            );
+            assert!(
+                !tracker.is_asleep,
+                "Connected Bluetooth headset ({source:?}) must not enter sleep mode on stagnant battery"
+            );
+        }
+    }
+
+    #[test]
+    fn test_usb_dongle_headset_activity_and_audio_playback() {
+        let mut tracker = DeviceStateTracker::new(80, false);
+        let start = tracker.last_active;
+
+        // User active -> stays awake even after >20 mins with same 80% battery, without calling audio check
+        let mut audio_checked = false;
+        tracker.update_with_context(
+            start + Duration::from_secs(1500),
+            80,
+            false,
+            DeviceType::Headset,
+            BatterySource::AudioHeadsetHid,
+            10,
+            || {
+                audio_checked = true;
+                false
+            },
+        );
+        assert!(!audio_checked);
+        assert!(!tracker.is_asleep);
+
+        // User idle, but audio is playing -> stays awake
+        tracker.update_with_context(
+            start + Duration::from_secs(3000),
+            80,
+            false,
+            DeviceType::Headset,
+            BatterySource::AudioHeadsetHid,
+            1500,
+            || true,
+        );
+        assert!(!tracker.is_asleep);
+
+        // Audio stops while user remains idle -> still awake before 20 minutes of silence
+        tracker.update_with_context(
+            start + Duration::from_secs(3600),
+            80,
+            false,
+            DeviceType::Headset,
+            BatterySource::AudioHeadsetHid,
+            2100,
+            || false,
+        );
+        assert!(!tracker.is_asleep);
+
+        // 20 minutes after last audio playback while user is idle -> enters sleep mode
+        tracker.update_with_context(
+            start + Duration::from_secs(4200),
+            80,
+            false,
+            DeviceType::Headset,
+            BatterySource::AudioHeadsetHid,
+            2700,
+            || false,
+        );
+        assert!(tracker.is_asleep);
+
+        // Audio resumes -> immediately wakes up
+        tracker.update_with_context(
+            start + Duration::from_secs(4210),
+            80,
+            false,
+            DeviceType::Headset,
+            BatterySource::AudioHeadsetHid,
+            2710,
+            || true,
+        );
+        assert!(!tracker.is_asleep);
+    }
+
+    #[test]
+    fn test_non_bluetooth_non_input_device_does_not_sleep_when_user_active() {
+        let mut tracker = DeviceStateTracker::new(70, false);
+        let start = tracker.last_active;
+
+        tracker.update_with_context(
+            start + Duration::from_secs(1800),
+            70,
+            false,
+            DeviceType::VRHeadset,
+            BatterySource::GenericHid,
+            15,
+            || false,
+        );
+        assert!(!tracker.is_asleep);
+    }
+
+    #[test]
+    fn test_input_peripheral_sleep_and_wake() {
+        let mut tracker = DeviceStateTracker::new(60, false);
+        let start = tracker.last_active;
+
+        // Idle >= 5 mins without charging -> asleep
+        tracker.update_with_context(
+            start + Duration::from_secs(400),
+            60,
+            false,
+            DeviceType::Mouse,
+            BatterySource::LogitechHidpp,
+            300,
+            || false,
+        );
+        assert!(tracker.is_asleep);
+
+        // User moves mouse -> wakes up
+        tracker.update_with_context(
+            start + Duration::from_secs(410),
+            60,
+            false,
+            DeviceType::Mouse,
+            BatterySource::LogitechHidpp,
+            10,
+            || false,
+        );
+        assert!(!tracker.is_asleep);
+
+        // Charging while idle -> never sleeps
+        tracker.update_with_context(
+            start + Duration::from_secs(1000),
+            60,
+            true,
+            DeviceType::Mouse,
+            BatterySource::LogitechHidpp,
+            500,
+            || false,
+        );
+        assert!(!tracker.is_asleep);
     }
 }
