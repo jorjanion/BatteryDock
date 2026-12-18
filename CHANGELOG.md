@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.5.1] - 2026-12-18
+
+BatteryDock 1.5.1 redesigns the Settings window header with corner refresh and settings icons, unifies Alerts and Customization into a single Settings view, adds a dynamic battery status indicator, redraws the keyboard icon, and fixes per-device settings expansion.
+
+### Added / Changed
+- **Unified Settings View & Corner Icon Buttons (#12)**: Combined Alerts & Audio and Customization into a single Settings view toggled by a minimalist gear icon button in the top-right header, paired with a circular two-arrow Refresh icon button.
+- **Dynamic Battery Status Indicator (#12)**: The header status indicator now reflects connected device health in real time (green when charged, amber or red when any device is below its low or critical threshold, and gray when no devices are connected) across all 22 languages.
+- **Redesigned Keyboard Icon (#12)**: Replaced the dotted keyboard icon with a crisp vector keyboard featuring rectangular keycaps and a wide spacebar.
+
+### Fixed
+- **Per-Device Settings Expansion (#12)**: Fixed collapsible per-device settings failing to expand when multiple devices are connected by assigning unique widget IDs per device.
+- **Window Title (#12)**: Renamed the main window title from `BatteryDock Settings` to `BatteryDock` while keeping the hidden dock overlay window unambiguously identifiable.
+- **Russian Localization (#12)**: Updated Russian UI strings (`Все устройства заряжены`, `Требуется подзарядка`, `Обновить список устройств`, `Настройка уведомлений и вида`, `Выйти`) based on feedback from @flou666.
+- **Bluetooth Headset Sleep Detection**: Prevented false sleep state on quantized Bluetooth headsets and audio peripherals when battery readings remain unchanged during active use.
+
+---
+
 ## [1.5.0] - 2026-12-14
 
 BatteryDock 1.5.0 adds native 2.4 GHz battery support for IO by Red Square / Sonix HFD wireless keyboards and improves Russian UI translations and pluralization.
