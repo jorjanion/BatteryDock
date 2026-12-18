@@ -61,15 +61,41 @@ impl DevicePainter {
                 );
             }
             DeviceType::Keyboard => {
-                let kb_rect = Rect::from_center_size(center, Vec2::new(17.0, 11.0));
-                painter.rect_stroke(kb_rect, 2.5, stroke, StrokeKind::Inside);
+                let s = (size.x.min(size.y) / 18.0).clamp(0.85, 1.5);
+                let kb_rect = Rect::from_center_size(center, Vec2::new(17.5 * s, 12.0 * s));
+                painter.rect_stroke(
+                    kb_rect,
+                    2.2 * s,
+                    Stroke::new(1.4 * s, color),
+                    StrokeKind::Inside,
+                );
 
-                // Key dots
-                for dx in [-4.0, 0.0, 4.0] {
-                    for dy in [-2.0, 2.0] {
-                        painter.circle_filled(Pos2::new(center.x + dx, center.y + dy), 0.8, color);
+                // Top and middle rows of crisp keycaps
+                let key_size = Vec2::new(2.1 * s, 1.6 * s);
+                for dy in [-2.5 * s, -0.1 * s] {
+                    for dx in [-4.8 * s, -1.6 * s, 1.6 * s, 4.8 * s] {
+                        let key_rect = Rect::from_center_size(
+                            Pos2::new(center.x + dx, center.y + dy),
+                            key_size,
+                        );
+                        painter.rect_filled(key_rect, 0.5 * s, color);
                     }
                 }
+
+                // Bottom row with side keys and wide spacebar
+                let side_key_size = Vec2::new(1.8 * s, 1.6 * s);
+                for dx in [-5.0 * s, 5.0 * s] {
+                    let key_rect = Rect::from_center_size(
+                        Pos2::new(center.x + dx, center.y + 2.3 * s),
+                        side_key_size,
+                    );
+                    painter.rect_filled(key_rect, 0.5 * s, color);
+                }
+                let space_rect = Rect::from_center_size(
+                    Pos2::new(center.x, center.y + 2.3 * s),
+                    Vec2::new(7.4 * s, 1.6 * s),
+                );
+                painter.rect_filled(space_rect, 0.5 * s, color);
             }
             DeviceType::Gamepad => {
                 // Gamepad body
@@ -292,5 +318,45 @@ impl DevicePainter {
             hole_r,
             Color32::from_rgba_premultiplied(18, 20, 24, 215),
         );
+    }
+
+    /// Draws a clean vector two-arrow circular refresh icon
+    #[allow(dead_code)]
+    pub fn paint_refresh_icon(painter: &egui::Painter, rect: Rect, color: Color32) {
+        let center = rect.center();
+        let radius = (rect.width().min(rect.height()) * 0.36).max(4.0);
+        let stroke = Stroke::new(1.5_f32, color);
+
+        let draw_arc_with_arrow = |start_deg: f32, end_deg: f32| {
+            let steps = 12;
+            let mut pts = Vec::with_capacity(steps + 1);
+            for i in 0..=steps {
+                let t = i as f32 / steps as f32;
+                let angle = (start_deg + (end_deg - start_deg) * t).to_radians();
+                pts.push(Pos2::new(
+                    center.x + radius * angle.cos(),
+                    center.y + radius * angle.sin(),
+                ));
+            }
+            painter.add(egui::Shape::line(pts, stroke));
+
+            // Arrowhead at end_deg pointing along clockwise tangent
+            let end_rad = end_deg.to_radians();
+            let tip = Pos2::new(
+                center.x + radius * end_rad.cos(),
+                center.y + radius * end_rad.sin(),
+            );
+            let tangent = Vec2::new(-end_rad.sin(), end_rad.cos());
+            let outward = Vec2::new(end_rad.cos(), end_rad.sin());
+            let head_len = (radius * 0.45).max(2.4);
+            let wing = (radius * 0.32).max(1.8);
+            let back = tip - tangent * head_len;
+            painter.line_segment([tip, back + outward * wing], stroke);
+            painter.line_segment([tip, back - outward * wing], stroke);
+        };
+
+        // Top-right clockwise arc and bottom-left clockwise arc
+        draw_arc_with_arrow(-145.0, -25.0);
+        draw_arc_with_arrow(35.0, 155.0);
     }
 }
