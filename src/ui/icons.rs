@@ -290,7 +290,6 @@ impl DevicePainter {
     }
 
     /// Draws a clean vector settings gear button icon
-    #[allow(dead_code)]
     pub fn paint_settings_gear(painter: &egui::Painter, rect: Rect, color: Color32) {
         let center = rect.center();
         let outer_r = (rect.width().min(rect.height()) * 0.42).max(3.5);
@@ -321,7 +320,6 @@ impl DevicePainter {
     }
 
     /// Draws a clean vector two-arrow circular refresh icon
-    #[allow(dead_code)]
     pub fn paint_refresh_icon(painter: &egui::Painter, rect: Rect, color: Color32) {
         let center = rect.center();
         let radius = (rect.width().min(rect.height()) * 0.36).max(4.0);

@@ -113,7 +113,9 @@ pub(crate) struct Strings {
     pub label_hide_from_dock: &'static str,
     pub label_use_default_threshold: &'static str,
     pub tab_devices: &'static str,
+    #[allow(dead_code)]
     pub tab_alerts: &'static str,
+    #[allow(dead_code)]
     pub tab_customization: &'static str,
     pub compact_mode_checkbox: &'static str,
     pub status_nominal_prefix: &'static str,
@@ -634,10 +636,12 @@ impl Language {
         self.strings().tab_devices
     }
 
+    #[allow(dead_code)]
     pub fn tab_alerts(&self) -> &'static str {
         self.strings().tab_alerts
     }
 
+    #[allow(dead_code)]
     pub fn tab_customization(&self) -> &'static str {
         self.strings().tab_customization
     }

@@ -6,13 +6,37 @@ use crate::notifications::audio;
 pub enum SettingsTab {
     #[default]
     Devices,
-    Alerts,
-    Customization,
+    Settings,
 }
 
 pub struct SettingsWindow;
 
 impl SettingsWindow {
+    fn paint_header_icon_button(
+        ui: &mut egui::Ui,
+        active: bool,
+        paint_fn: impl FnOnce(&egui::Painter, egui::Rect, egui::Color32),
+    ) -> egui::Response {
+        let (rect, resp) = ui.allocate_exact_size(egui::Vec2::new(28.0, 28.0), egui::Sense::click());
+        let bg = if active {
+            egui::Color32::from_rgb(37, 99, 235)
+        } else if resp.hovered() {
+            egui::Color32::from_white_alpha(26)
+        } else {
+            egui::Color32::from_white_alpha(14)
+        };
+        let fg = if active || resp.hovered() {
+            egui::Color32::WHITE
+        } else {
+            egui::Color32::from_white_alpha(210)
+        };
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::same(7), bg);
+        let icon_rect = egui::Rect::from_center_size(rect.center(), egui::Vec2::new(16.0, 16.0));
+        paint_fn(ui.painter(), icon_rect, fg);
+        resp
+    }
+
     fn paint_reorder_button(ui: &mut egui::Ui, up: bool, enabled: bool) -> egui::Response {
         let sense = if enabled {
             egui::Sense::click()
@@ -218,13 +242,32 @@ impl SettingsWindow {
             ui.label(ver_label);
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .button(
-                        egui::RichText::new(lang.refresh_now_button())
-                            .size(11.5)
-                            .color(egui::Color32::from_white_alpha(220)),
-                    )
-                    .clicked()
+                let settings_active = *active_tab == SettingsTab::Settings;
+                let settings_tip = if settings_active {
+                    lang.tab_devices()
+                } else {
+                    lang.context_menu_settings()
+                };
+                if Self::paint_header_icon_button(ui, settings_active, |painter, rect, color| {
+                    crate::ui::icons::DevicePainter::paint_settings_gear(painter, rect, color);
+                })
+                .on_hover_text(settings_tip)
+                .clicked()
+                {
+                    *active_tab = if settings_active {
+                        SettingsTab::Devices
+                    } else {
+                        SettingsTab::Settings
+                    };
+                }
+
+                ui.add_space(4.0);
+
+                if Self::paint_header_icon_button(ui, false, |painter, rect, color| {
+                    crate::ui::icons::DevicePainter::paint_refresh_icon(painter, rect, color);
+                })
+                .on_hover_text(lang.refresh_now_button())
+                .clicked()
                 {
                     should_refresh = true;
                 }
@@ -277,47 +320,6 @@ impl SettingsWindow {
                     .size(11.5)
                     .color(status_color),
             );
-        });
-
-        ui.add_space(8.0);
-
-        // Segmented Tab Selector
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            let tabs = [
-                (SettingsTab::Devices, lang.tab_devices()),
-                (SettingsTab::Alerts, lang.tab_alerts()),
-                (SettingsTab::Customization, lang.tab_customization()),
-            ];
-
-            for (tab, label) in tabs {
-                let is_selected = *active_tab == tab;
-                let (bg_color, text_color) = if is_selected {
-                    (
-                        egui::Color32::from_rgb(37, 99, 235),
-                        egui::Color32::WHITE,
-                    )
-                } else {
-                    (
-                        egui::Color32::from_white_alpha(18),
-                        egui::Color32::from_white_alpha(175),
-                    )
-                };
-
-                let btn = egui::Button::new(
-                    egui::RichText::new(label)
-                        .size(12.0)
-                        .color(text_color)
-                        .strong(),
-                )
-                .fill(bg_color)
-                .corner_radius(8.0)
-                .min_size(egui::Vec2::new(0.0, 28.0));
-
-                if ui.add(btn).clicked() {
-                    *active_tab = tab;
-                }
-            }
         });
 
         ui.add_space(10.0);
@@ -603,7 +605,27 @@ impl SettingsWindow {
                     }
                 }
             }
-            SettingsTab::Alerts => {
+            SettingsTab::Settings => {
+                ui.horizontal(|ui| {
+                    let back_btn = egui::Button::new(
+                        egui::RichText::new(format!("← {}", lang.tab_devices()))
+                            .size(11.5)
+                            .color(egui::Color32::from_white_alpha(220)),
+                    )
+                    .fill(egui::Color32::from_white_alpha(16))
+                    .corner_radius(6.0);
+                    if ui.add(back_btn).clicked() {
+                        *active_tab = SettingsTab::Devices;
+                    }
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new(lang.context_menu_settings())
+                            .size(14.0)
+                            .strong(),
+                    );
+                });
+                ui.add_space(8.0);
+
                 card_frame.show(ui, |ui| {
                     ui.set_min_width(ui.available_width());
                     ui.label(
@@ -691,8 +713,9 @@ impl SettingsWindow {
                         config.save();
                     }
                 });
-            }
-            SettingsTab::Customization => {
+
+                ui.add_space(8.0);
+
                 // Theme Selection
                 card_frame.show(ui, |ui| {
                     ui.set_min_width(ui.available_width());
