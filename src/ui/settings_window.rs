@@ -233,17 +233,49 @@ impl SettingsWindow {
 
         // Subtitle status badge with painted vector dot
         ui.horizontal(|ui| {
+            let (status_color, status_text) = if devices.is_empty() {
+                (
+                    egui::Color32::from_rgb(148, 163, 184),
+                    lang.no_devices_connected().to_string(),
+                )
+            } else {
+                let mut has_critical = false;
+                let mut has_low = false;
+                for dev in devices {
+                    let (dev_low, dev_crit) = config.get_device_thresholds(&dev.id);
+                    if !dev.is_charging && dev.percentage <= dev_crit {
+                        has_critical = true;
+                        break;
+                    } else if !dev.is_charging && dev.percentage <= dev_low {
+                        has_low = true;
+                    }
+                }
+                if has_critical {
+                    (
+                        egui::Color32::from_rgb(239, 68, 68),
+                        lang.status_needs_charge(devices.len()),
+                    )
+                } else if has_low {
+                    (
+                        egui::Color32::from_rgb(245, 158, 11),
+                        lang.status_needs_charge(devices.len()),
+                    )
+                } else {
+                    (
+                        egui::Color32::from_rgb(34, 197, 94),
+                        lang.status_nominal(devices.len()),
+                    )
+                }
+            };
+
             let (dot_rect, _) =
                 ui.allocate_exact_size(egui::Vec2::new(8.0, 8.0), egui::Sense::hover());
-            ui.painter().circle_filled(
-                dot_rect.center(),
-                3.5,
-                egui::Color32::from_rgb(34, 197, 94),
-            );
+            ui.painter()
+                .circle_filled(dot_rect.center(), 3.5, status_color);
             ui.label(
-                egui::RichText::new(lang.status_nominal(devices.len()))
+                egui::RichText::new(status_text)
                     .size(11.5)
-                    .color(egui::Color32::from_rgb(34, 197, 94)),
+                    .color(status_color),
             );
         });
 

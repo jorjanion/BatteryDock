@@ -117,6 +117,7 @@ pub(crate) struct Strings {
     pub tab_customization: &'static str,
     pub compact_mode_checkbox: &'static str,
     pub status_nominal_prefix: &'static str,
+    pub status_needs_charge_prefix: &'static str,
     pub status_nominal_suffix: &'static str,
     pub heading_theme: &'static str,
     pub heading_dock_appearance: &'static str,
@@ -646,7 +647,7 @@ impl Language {
         self.strings().compact_mode_checkbox
     }
 
-    pub fn status_nominal(&self, count: usize) -> String {
+    fn format_status_with_count(&self, prefix: &str, count: usize) -> String {
         let s = self.strings();
         if *self == Language::Russian {
             let mod10 = count % 10;
@@ -658,9 +659,17 @@ impl Language {
             } else {
                 "активных устройств"
             };
-            return format!("{} • {count} {suffix}", s.status_nominal_prefix);
+            return format!("{prefix} • {count} {suffix}");
         }
-        format!("{} • {count} {}", s.status_nominal_prefix, s.status_nominal_suffix)
+        format!("{prefix} • {count} {}", s.status_nominal_suffix)
+    }
+
+    pub fn status_nominal(&self, count: usize) -> String {
+        self.format_status_with_count(self.strings().status_nominal_prefix, count)
+    }
+
+    pub fn status_needs_charge(&self, count: usize) -> String {
+        self.format_status_with_count(self.strings().status_needs_charge_prefix, count)
     }
 
     pub fn heading_theme(&self) -> &'static str {
@@ -860,15 +869,19 @@ mod tests {
             "Dispositivos conectados (2)"
         );
 
-        assert_eq!(Language::Russian.status_nominal(0), "Всё в норме • 0 активных устройств");
-        assert_eq!(Language::Russian.status_nominal(1), "Всё в норме • 1 активное устройство");
-        assert_eq!(Language::Russian.status_nominal(2), "Всё в норме • 2 активных устройства");
-        assert_eq!(Language::Russian.status_nominal(3), "Всё в норме • 3 активных устройства");
-        assert_eq!(Language::Russian.status_nominal(4), "Всё в норме • 4 активных устройства");
-        assert_eq!(Language::Russian.status_nominal(5), "Всё в норме • 5 активных устройств");
-        assert_eq!(Language::Russian.status_nominal(11), "Всё в норме • 11 активных устройств");
-        assert_eq!(Language::Russian.status_nominal(21), "Всё в норме • 21 активное устройство");
-        assert_eq!(Language::Russian.status_nominal(22), "Всё в норме • 22 активных устройства");
+        assert_eq!(Language::Russian.status_nominal(0), "Все устройства заряжены • 0 активных устройств");
+        assert_eq!(Language::Russian.status_nominal(1), "Все устройства заряжены • 1 активное устройство");
+        assert_eq!(Language::Russian.status_nominal(2), "Все устройства заряжены • 2 активных устройства");
+        assert_eq!(Language::Russian.status_nominal(3), "Все устройства заряжены • 3 активных устройства");
+        assert_eq!(Language::Russian.status_nominal(4), "Все устройства заряжены • 4 активных устройства");
+        assert_eq!(Language::Russian.status_nominal(5), "Все устройства заряжены • 5 активных устройств");
+        assert_eq!(Language::Russian.status_nominal(11), "Все устройства заряжены • 11 активных устройств");
+        assert_eq!(Language::Russian.status_nominal(21), "Все устройства заряжены • 21 активное устройство");
+        assert_eq!(Language::Russian.status_nominal(22), "Все устройства заряжены • 22 активных устройства");
+
+        assert_eq!(Language::Russian.status_needs_charge(1), "Требуется подзарядка • 1 активное устройство");
+        assert_eq!(Language::Russian.status_needs_charge(2), "Требуется подзарядка • 2 активных устройства");
+        assert_eq!(Language::Russian.status_needs_charge(5), "Требуется подзарядка • 5 активных устройств");
 
         // Verify all 22 languages have valid non-empty strings and positive dock widths
         assert_eq!(Language::ALL.len(), 22);
@@ -878,6 +891,7 @@ mod tests {
             assert!(lang.empty_dock_text_width() >= 90.0);
             assert!(!lang.tab_devices().is_empty());
             assert!(!lang.heading_game_overlay().is_empty());
+            assert!(!lang.status_needs_charge(1).is_empty());
         }
     }
 
