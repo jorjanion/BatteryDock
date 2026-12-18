@@ -142,7 +142,7 @@ pub fn open_settings_and_check_updates() {
 
 fn open_settings_with_params(params: &str) {
     unsafe {
-        if let Ok(existing) = FindWindowW(None, w!("BatteryDock Settings")) {
+        if let Ok(existing) = FindWindowW(None, w!("BatteryDock")) {
             if !existing.0.is_null() && IsWindow(existing).as_bool() {
                 let _ = ShowWindow(existing, SW_RESTORE);
                 let _ = SetForegroundWindow(existing);

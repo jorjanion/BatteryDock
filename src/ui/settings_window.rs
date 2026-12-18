@@ -1443,7 +1443,7 @@ pub fn run_standalone_settings() -> eframe::Result<()> {
             use windows::Win32::UI::WindowsAndMessaging::{
                 FindWindowW, SetForegroundWindow, ShowWindow, SW_RESTORE,
             };
-            if let Ok(hwnd) = FindWindowW(None, w!("BatteryDock Settings")) {
+            if let Ok(hwnd) = FindWindowW(None, w!("BatteryDock")) {
                 if !hwnd.0.is_null() {
                     let _ = ShowWindow(hwnd, SW_RESTORE);
                     let _ = SetForegroundWindow(hwnd);
@@ -1454,7 +1454,7 @@ pub fn run_standalone_settings() -> eframe::Result<()> {
     }
 
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("BatteryDock Settings")
+        .with_title("BatteryDock")
         .with_inner_size([500.0, 580.0])
         .with_min_inner_size([440.0, 480.0])
         .with_decorations(true)
@@ -1474,7 +1474,7 @@ pub fn run_standalone_settings() -> eframe::Result<()> {
     };
 
     eframe::run_native(
-        "BatteryDock Settings",
+        "BatteryDock",
         native_options,
         Box::new(|cc| {
             #[cfg(target_os = "macos")]

@@ -878,7 +878,7 @@ fn main() -> eframe::Result<()> {
 
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("BatteryDock")
+            .with_title("BatteryDock Overlay")
             .with_decorations(false)
             .with_transparent(true)
             .with_always_on_top()
@@ -892,7 +892,7 @@ fn main() -> eframe::Result<()> {
     };
 
     eframe::run_native(
-        "BatteryDock",
+        "BatteryDock Overlay",
         native_options,
         Box::new(|cc| Ok(Box::new(BatteryDockApp::new(cc)))),
     )

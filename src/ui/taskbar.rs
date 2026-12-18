@@ -1785,8 +1785,8 @@ pub fn calculate_overlay_physical_rect(
 }
 
 /// Checks whether the configured global `OverlayHotkey` is currently pressed via Win32 `GetAsyncKeyState`,
-/// requiring exact Ctrl/Alt/Shift modifier match and ignoring keypresses while the BatteryDock Settings
-/// window has focus (so recording a new shortcut never misfires).
+/// requiring exact Ctrl/Alt/Shift modifier match and ignoring keypresses while the BatteryDock
+/// settings window has focus (so recording a new shortcut never misfires).
 #[cfg(windows)]
 pub fn is_hotkey_currently_pressed(hotkey: &OverlayHotkey) -> bool {
     if hotkey.vk_code == 0 {
@@ -1799,7 +1799,7 @@ pub fn is_hotkey_currently_pressed(hotkey: &OverlayHotkey) -> bool {
             let len = GetWindowTextW(fg, &mut title_buf);
             if len > 0 {
                 let title = String::from_utf16_lossy(&title_buf[..len as usize]);
-                if title == "BatteryDock Settings" {
+                if title == "BatteryDock" {
                     return false;
                 }
             }
