@@ -342,6 +342,7 @@ impl SettingsWindow {
 
                     let mut cfg_changed = false;
                     for (idx, dev) in sorted_devices.iter().enumerate() {
+                        ui.push_id(&dev.id, |ui| {
                         card_frame.show(ui, |ui| {
                     ui.set_min_width(ui.available_width());
                             ui.horizontal(|ui| {
@@ -487,7 +488,9 @@ impl SettingsWindow {
                             // Collapsible Per-Device Customization
                             let dev_cfg =
                                 config.device_configs.entry(dev.id.clone()).or_default();
-                            ui.collapsing(lang.heading_per_device_settings(), |ui| {
+                            egui::CollapsingHeader::new(lang.heading_per_device_settings())
+                                .id_salt(("per_device_settings", &dev.id))
+                                .show(ui, |ui| {
                                 ui.add_space(2.0);
                                 // Nickname edit
                                 ui.horizontal(|ui| {
@@ -556,6 +559,7 @@ impl SettingsWindow {
                             });
                         });
                         ui.add_space(4.0);
+                        });
                     }
                     if let Some((dev_id, delta)) = pending_move {
                         if config.move_device_order(&current_ids, &dev_id, delta) {
