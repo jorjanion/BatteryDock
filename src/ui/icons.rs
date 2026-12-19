@@ -61,41 +61,38 @@ impl DevicePainter {
                 );
             }
             DeviceType::Keyboard => {
-                let s = (size.x.min(size.y) / 18.0).clamp(0.85, 1.5);
-                let kb_rect = Rect::from_center_size(center, Vec2::new(17.5 * s, 12.0 * s));
+                let s = (size.x.min(size.y) / 16.0).clamp(0.85, 1.5);
+                let kb_rect = Rect::from_center_size(center, Vec2::new(16.0 * s, 11.0 * s));
                 painter.rect_stroke(
                     kb_rect,
-                    2.2 * s,
-                    Stroke::new(1.4 * s, color),
+                    2.0 * s,
+                    Stroke::new(1.5 * s, color),
                     StrokeKind::Inside,
                 );
 
-                // Top and middle rows of crisp keycaps
-                let key_size = Vec2::new(2.1 * s, 1.6 * s);
-                for dy in [-2.5 * s, -0.1 * s] {
-                    for dx in [-4.8 * s, -1.6 * s, 1.6 * s, 4.8 * s] {
-                        let key_rect = Rect::from_center_size(
-                            Pos2::new(center.x + dx, center.y + dy),
-                            key_size,
-                        );
-                        painter.rect_filled(key_rect, 0.5 * s, color);
-                    }
+                // Top row: 4 crisp keycaps
+                let key_size = Vec2::new(2.0 * s, 1.8 * s);
+                for dx in [-4.5 * s, -1.5 * s, 1.5 * s, 4.5 * s] {
+                    let key_rect = Rect::from_center_size(
+                        Pos2::new(center.x + dx, center.y - 1.8 * s),
+                        key_size,
+                    );
+                    painter.rect_filled(key_rect, 0.4 * s, color);
                 }
 
-                // Bottom row with side keys and wide spacebar
-                let side_key_size = Vec2::new(1.8 * s, 1.6 * s);
-                for dx in [-5.0 * s, 5.0 * s] {
+                // Bottom row: side keys and wide spacebar
+                for dx in [-4.5 * s, 4.5 * s] {
                     let key_rect = Rect::from_center_size(
-                        Pos2::new(center.x + dx, center.y + 2.3 * s),
-                        side_key_size,
+                        Pos2::new(center.x + dx, center.y + 1.8 * s),
+                        key_size,
                     );
-                    painter.rect_filled(key_rect, 0.5 * s, color);
+                    painter.rect_filled(key_rect, 0.4 * s, color);
                 }
                 let space_rect = Rect::from_center_size(
-                    Pos2::new(center.x, center.y + 2.3 * s),
-                    Vec2::new(7.4 * s, 1.6 * s),
+                    Pos2::new(center.x, center.y + 1.8 * s),
+                    Vec2::new(5.2 * s, 1.8 * s),
                 );
-                painter.rect_filled(space_rect, 0.5 * s, color);
+                painter.rect_filled(space_rect, 0.4 * s, color);
             }
             DeviceType::Gamepad => {
                 // Gamepad body
@@ -309,34 +306,28 @@ impl DevicePainter {
         Self::draw_bolt_triangles(painter, center, half_w, half_h, gold);
     }
 
-    /// Draws a clean vector settings gear button icon
+    /// Draws a classic 8-tooth vector settings gear icon
     pub fn paint_settings_gear(painter: &egui::Painter, rect: Rect, color: Color32) {
         let center = rect.center();
-        let outer_r = (rect.width().min(rect.height()) * 0.42).max(3.5);
-        let inner_r = outer_r * 0.62;
-        let hole_r = outer_r * 0.28;
+        let outer_r = (rect.width().min(rect.height()) * 0.44).max(4.0);
+        let ring_r = outer_r * 0.68;
 
-        for i in 0..6 {
-            let angle = (i as f32) * std::f32::consts::FRAC_PI_3;
+        for i in 0..8 {
+            let angle = (i as f32) * std::f32::consts::FRAC_PI_4;
             let dx = angle.cos();
             let dy = angle.sin();
             painter.line_segment(
                 [
                     Pos2::new(
-                        center.x + dx * inner_r * 0.75,
-                        center.y + dy * inner_r * 0.75,
+                        center.x + dx * ring_r * 0.92,
+                        center.y + dy * ring_r * 0.92,
                     ),
                     Pos2::new(center.x + dx * outer_r, center.y + dy * outer_r),
                 ],
-                Stroke::new(1.5_f32, color),
+                Stroke::new(2.2_f32, color),
             );
         }
-        painter.circle_stroke(center, inner_r, Stroke::new(1.4_f32, color));
-        painter.circle_filled(
-            center,
-            hole_r,
-            Color32::from_rgba_premultiplied(18, 20, 24, 215),
-        );
+        painter.circle_stroke(center, ring_r, Stroke::new(2.1_f32, color));
     }
 
     /// Draws a clean vector two-arrow circular refresh icon
