@@ -95,6 +95,7 @@ pub(crate) struct Strings {
     pub dt_vr: &'static str,
     pub dt_wheel: &'static str,
     pub dt_camera: &'static str,
+    pub dt_phone: &'static str,
     pub dt_unknown: &'static str,
     pub status_charging: &'static str,
     pub status_asleep: &'static str,
@@ -550,6 +551,7 @@ impl Language {
             batterydock_core::DeviceType::VRHeadset => s.dt_vr,
             batterydock_core::DeviceType::Wheel => s.dt_wheel,
             batterydock_core::DeviceType::Camera => s.dt_camera,
+            batterydock_core::DeviceType::Phone => s.dt_phone,
             batterydock_core::DeviceType::Unknown => s.dt_unknown,
         }
     }

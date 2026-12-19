@@ -9,6 +9,7 @@ pub enum DeviceType {
     VRHeadset,
     Wheel,
     Camera,
+    Phone,
     Unknown,
 }
 
@@ -22,6 +23,7 @@ impl DeviceType {
             DeviceType::VRHeadset => "VR Headset",
             DeviceType::Wheel => "Racing Wheel",
             DeviceType::Camera => "Camera",
+            DeviceType::Phone => "Phone",
             DeviceType::Unknown => "Peripheral",
         }
     }
@@ -31,6 +33,7 @@ impl DeviceType {
         if lower.contains("headset")
             || lower.contains("headphone")
             || lower.contains("earbud")
+            || lower.contains("buds")
             || lower.contains("airpod")
             || lower.contains("wh-")
             || lower.contains("wf-")
@@ -111,6 +114,35 @@ impl DeviceType {
         } else if lower.contains("camera") || lower.contains("cámara") || lower.contains("webcam")
         {
             DeviceType::Camera
+        } else if lower.contains("iphone")
+            || lower.contains("phone")
+            || lower.contains("smartphone")
+            || lower.contains("samsung")
+            || lower.contains("galaxy")
+            || lower.contains("pixel")
+            || lower.contains("xiaomi")
+            || lower.contains("redmi")
+            || lower.contains("poco")
+            || lower.contains("oneplus")
+            || lower.contains("huawei")
+            || lower.contains("honor")
+            || lower.contains("realme")
+            || lower.contains("oppo")
+            || lower.contains("vivo")
+            || lower.contains("nothing")
+            || lower.contains("motorola")
+            || lower.contains("moto ")
+            || lower.contains("xperia")
+            || lower.contains("tecno")
+            || lower.contains("infinix")
+            || lower.contains("meizu")
+            || lower.contains("zenfone")
+            || lower.contains("телефон")
+            || lower.contains("смартфон")
+            || lower.contains("móvil")
+            || lower.contains("teléfono")
+        {
+            DeviceType::Phone
         } else {
             DeviceType::Unknown
         }
@@ -336,8 +368,29 @@ mod tests {
             DeviceType::guess_from_name("Type 68 Magnetic Pro WH 2.4G"),
             DeviceType::Keyboard
         );
+        assert_eq!(
+            DeviceType::guess_from_name("iPhone 15 Pro"),
+            DeviceType::Phone
+        );
+        assert_eq!(
+            DeviceType::guess_from_name("Samsung Galaxy S24"),
+            DeviceType::Phone
+        );
+        assert_eq!(
+            DeviceType::guess_from_name("Xiaomi 14"),
+            DeviceType::Phone
+        );
+        assert_eq!(
+            DeviceType::guess_from_name("Pixel 9"),
+            DeviceType::Phone
+        );
+        assert_eq!(
+            DeviceType::guess_from_name("Samsung Galaxy Buds2 Pro"),
+            DeviceType::Headset
+        );
         assert_eq!(DeviceType::Headset.display_name(), "Headset");
         assert_eq!(DeviceType::VRHeadset.display_name(), "VR Headset");
+        assert_eq!(DeviceType::Phone.display_name(), "Phone");
         assert_eq!(DeviceType::Unknown.display_name(), "Peripheral");
     }
 

@@ -210,6 +210,7 @@ impl DeviceStateTracker {
                 DeviceType::Gamepad => 15,
                 DeviceType::VRHeadset => 3,
                 DeviceType::Wheel => 20,
+                DeviceType::Phone => 24,
                 DeviceType::Camera | DeviceType::Unknown => 10,
             };
             let baseline_mins = (percentage as u32) * baseline_hours * 60 / 100;

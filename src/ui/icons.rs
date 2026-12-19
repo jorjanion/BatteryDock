@@ -139,6 +139,26 @@ impl DevicePainter {
                 painter.rect_stroke(body, 2.0, stroke, StrokeKind::Inside);
                 painter.circle_stroke(center, 3.0, stroke);
             }
+            DeviceType::Phone => {
+                let s = (size.x.min(size.y) / 18.0).clamp(0.85, 1.5);
+                let body = Rect::from_center_size(center, Vec2::new(9.5 * s, 15.5 * s));
+                painter.rect_stroke(
+                    body,
+                    2.0 * s,
+                    Stroke::new(1.4 * s, color),
+                    StrokeKind::Inside,
+                );
+                let speaker = Rect::from_center_size(
+                    Pos2::new(center.x, center.y - 5.2 * s),
+                    Vec2::new(3.0 * s, 1.1 * s),
+                );
+                painter.rect_filled(speaker, 0.5 * s, color);
+                let home_bar = Rect::from_center_size(
+                    Pos2::new(center.x, center.y + 5.2 * s),
+                    Vec2::new(3.6 * s, 1.1 * s),
+                );
+                painter.rect_filled(home_bar, 0.5 * s, color);
+            }
             DeviceType::Unknown => {
                 let rect = Rect::from_center_size(center, Vec2::new(12.0, 12.0));
                 painter.rect_stroke(rect, 3.0, stroke, StrokeKind::Inside);

@@ -226,6 +226,7 @@ impl SystemTray {
                         DeviceType::Headset => "🎧",
                         DeviceType::Gamepad => "🎮",
                         DeviceType::VRHeadset => "🥽",
+                        DeviceType::Phone => "📱",
                         _ => "🔋",
                     };
                     let bolt = if dev.is_charging { " ⚡" } else { "" };
