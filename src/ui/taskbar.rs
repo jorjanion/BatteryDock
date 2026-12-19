@@ -1136,7 +1136,7 @@ impl TaskbarGeometry {
                 (target_x, center_y)
             }
             DockPositionMode::TaskbarLeft => {
-                let target_x = tb.left as f32 + (65.0 * scale);
+                let target_x = tb.left as f32 + (12.0 * scale);
                 (target_x, center_y)
             }
             DockPositionMode::Custom => {
@@ -2298,6 +2298,25 @@ mod tests {
         );
         assert_eq!(x150, 2100.0 - (150.0 * 1.5) - (12.0 * 1.5));
         assert_eq!(y150, 1368.0 + (72.0 - 48.0) / 2.0);
+
+        // TaskbarLeft and TaskbarRight should use symmetric 12px scaled edge margins
+        let (lx, _) = geo.calculate_dock_position_scaled(
+            DockPositionMode::TaskbarLeft,
+            (150.0, 32.0),
+            (0.0, 0.0),
+            1.0,
+            |_, _, _, _| true,
+        );
+        assert_eq!(lx, 12.0);
+
+        let (rx, _) = geo.calculate_dock_position_scaled(
+            DockPositionMode::TaskbarRight,
+            (150.0, 32.0),
+            (0.0, 0.0),
+            1.0,
+            |_, _, _, _| true,
+        );
+        assert_eq!(rx, 2560.0 - 150.0 - 12.0);
 
         // Negative left-monitor custom coordinates must be preserved when valid
         let (cx, cy) = geo.calculate_dock_position_scaled(
