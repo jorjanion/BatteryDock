@@ -187,7 +187,7 @@ impl DeviceStateTracker {
             }
 
             // Check if we have empirical discharge rate
-            let mut empirical_rate = None;
+            let mut empirical_rate: Option<(u32, bool)> = None;
             if let (Some(first), Some(last)) = (self.samples.front(), self.samples.back()) {
                 if !first.is_charging && !last.is_charging && first.percentage > last.percentage {
                     let elapsed_secs = last.timestamp.duration_since(first.timestamp).as_secs();
@@ -196,7 +196,10 @@ impl DeviceStateTracker {
                         let rate_per_sec = pct_drop / elapsed_secs as f64;
                         if rate_per_sec > 0.0 {
                             let secs_left = (percentage as f64) / rate_per_sec;
-                            empirical_rate = Some((secs_left / 60.0).round() as u32);
+                            let high_confidence =
+                                (first.percentage - last.percentage) >= 2 && elapsed_secs >= 300;
+                            empirical_rate =
+                                Some(((secs_left / 60.0).round() as u32, high_confidence));
                         }
                     }
                 }
@@ -204,10 +207,10 @@ impl DeviceStateTracker {
 
             // Baseline hours per device category
             let baseline_hours = match dev_type {
-                DeviceType::Mouse => 70,
-                DeviceType::Keyboard => 150,
-                DeviceType::Headset => 30,
-                DeviceType::Gamepad => 15,
+                DeviceType::Mouse => 45,
+                DeviceType::Keyboard => 60,
+                DeviceType::Headset => 24,
+                DeviceType::Gamepad => 12,
                 DeviceType::VRHeadset => 3,
                 DeviceType::Wheel => 20,
                 DeviceType::Phone => 24,
@@ -215,10 +218,14 @@ impl DeviceStateTracker {
             };
             let baseline_mins = (percentage as u32) * baseline_hours * 60 / 100;
 
-            if let Some(emp_mins) = empirical_rate {
-                // Blend 70% empirical with 30% baseline
+            if let Some((emp_mins, high_confidence)) = empirical_rate {
+                let (emp_w, base_w) = if high_confidence {
+                    (0.85, 0.15)
+                } else {
+                    (0.7, 0.3)
+                };
                 let blended =
-                    ((emp_mins as f64 * 0.7) + (baseline_mins as f64 * 0.3)).round() as u32;
+                    ((emp_mins as f64 * emp_w) + (baseline_mins as f64 * base_w)).round() as u32;
                 Some(blended.clamp(5, 18_000))
             } else {
                 Some(baseline_mins.max(5))
@@ -359,10 +366,10 @@ mod tests {
     fn test_baseline_estimation() {
         let tracker = DeviceStateTracker::new(100, false);
         let mins = tracker.estimate_minutes(100, false, DeviceType::Mouse);
-        assert_eq!(mins, Some(4200)); // 70 hours = 4200 minutes
+        assert_eq!(mins, Some(2700)); // 45 hours = 2700 minutes
 
         let mins_50 = tracker.estimate_minutes(50, false, DeviceType::Mouse);
-        assert_eq!(mins_50, Some(2100)); // 35 hours
+        assert_eq!(mins_50, Some(1350)); // 22.5 hours
     }
 
     #[test]
