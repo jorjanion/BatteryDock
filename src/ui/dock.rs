@@ -370,12 +370,14 @@ impl DockOverlay {
                             .copied()
                             .min_by_key(|d| (d.is_asleep, d.percentage))
                             .unwrap_or(visible_devices[0]);
+                        let (primary_low, primary_crit) =
+                            config.get_device_thresholds(&primary_dev.id);
                         let icon_color = if is_light {
                             if primary_dev.is_asleep {
                                 Color32::from_black_alpha(110)
                             } else if primary_dev.is_charging {
                                 Color32::from_rgb(2, 132, 199)
-                            } else if primary_dev.percentage <= config.critical_battery_threshold {
+                            } else if primary_dev.percentage <= primary_crit {
                                 Color32::from_rgb(220, 38, 38)
                             } else {
                                 Color32::from_black_alpha(215)
@@ -384,7 +386,7 @@ impl DockOverlay {
                             Color32::from_white_alpha(115)
                         } else if primary_dev.is_charging {
                             Color32::from_rgb(125, 211, 252)
-                        } else if primary_dev.percentage <= config.critical_battery_threshold {
+                        } else if primary_dev.percentage <= primary_crit {
                             Color32::from_rgb(239, 68, 68)
                         } else {
                             Color32::from_white_alpha(225)
@@ -418,8 +420,8 @@ impl DockOverlay {
                                 meter_rect,
                                 primary_dev.percentage,
                                 primary_dev.is_charging,
-                                config.low_battery_threshold,
-                                config.critical_battery_threshold,
+                                primary_low,
+                                primary_crit,
                                 if primary_dev.is_asleep { 0.5 } else { pulse_alpha },
                                 is_light,
                             );
@@ -469,12 +471,13 @@ impl DockOverlay {
                                     Vec2::new(16.0, 16.0),
                                     egui::Sense::hover(),
                                 );
+                                let (dev_low, dev_crit) = config.get_device_thresholds(&dev.id);
                                 let icon_color = if is_light {
                                     if dev.is_asleep {
                                         Color32::from_black_alpha(110)
                                     } else if dev.is_charging {
                                         Color32::from_rgb(2, 132, 199)
-                                    } else if dev.percentage <= config.critical_battery_threshold {
+                                    } else if dev.percentage <= dev_crit {
                                         Color32::from_rgb(220, 38, 38)
                                     } else {
                                         Color32::from_black_alpha(215)
@@ -483,7 +486,7 @@ impl DockOverlay {
                                     Color32::from_white_alpha(115)
                                 } else if dev.is_charging {
                                     Color32::from_rgb(125, 211, 252)
-                                } else if dev.percentage <= config.critical_battery_threshold {
+                                } else if dev.percentage <= dev_crit {
                                     Color32::from_rgb(239, 68, 68)
                                 } else {
                                     Color32::from_white_alpha(225)
@@ -507,8 +510,8 @@ impl DockOverlay {
                                     meter_rect,
                                     dev.percentage,
                                     dev.is_charging,
-                                    config.low_battery_threshold,
-                                    config.critical_battery_threshold,
+                                    dev_low,
+                                    dev_crit,
                                     if dev.is_asleep { 0.5 } else { pulse_alpha },
                                     is_light,
                                 );
@@ -537,9 +540,9 @@ impl DockOverlay {
                                             Color32::from_black_alpha(120)
                                         } else if dev.is_charging {
                                             Color32::from_rgb(2, 132, 199)
-                                        } else if dev.percentage <= config.critical_battery_threshold {
+                                        } else if dev.percentage <= dev_crit {
                                             Color32::from_rgb(220, 38, 38)
-                                        } else if dev.percentage <= config.low_battery_threshold {
+                                        } else if dev.percentage <= dev_low {
                                             Color32::from_rgb(217, 119, 6)
                                         } else {
                                             Color32::from_black_alpha(225)
@@ -548,9 +551,9 @@ impl DockOverlay {
                                         Color32::from_white_alpha(120)
                                     } else if dev.is_charging {
                                         Color32::from_rgb(56, 189, 248)
-                                    } else if dev.percentage <= config.critical_battery_threshold {
+                                    } else if dev.percentage <= dev_crit {
                                         Color32::from_rgb(239, 68, 68)
-                                    } else if dev.percentage <= config.low_battery_threshold {
+                                    } else if dev.percentage <= dev_low {
                                         Color32::from_rgb(245, 158, 11)
                                     } else {
                                         Color32::from_white_alpha(220)

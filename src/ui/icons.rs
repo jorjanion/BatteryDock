@@ -187,6 +187,32 @@ impl DevicePainter {
         );
     }
 
+    /// Returns the unified semantic battery level color used across both the dock pill and the main window.
+    pub fn battery_level_color(
+        percentage: u8,
+        is_charging: bool,
+        low_threshold: u8,
+        crit_threshold: u8,
+        is_light: bool,
+    ) -> Color32 {
+        let pct = percentage.min(100);
+        if is_charging {
+            if is_light {
+                Color32::from_rgb(2, 132, 199)
+            } else {
+                Color32::from_rgb(56, 189, 248)
+            }
+        } else if pct <= crit_threshold {
+            Color32::from_rgb(239, 68, 68) // Red
+        } else if pct <= low_threshold {
+            Color32::from_rgb(245, 158, 11) // Amber / Yellow
+        } else if pct > 50 {
+            Color32::from_rgb(34, 197, 94) // Mint Emerald
+        } else {
+            Color32::from_rgb(132, 204, 22) // Lime
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn paint_battery_meter_themed(
         painter: &egui::Painter,
@@ -201,21 +227,18 @@ impl DevicePainter {
         let pct = percentage.min(100);
 
         // Determine battery fill color
-        let fill_color = if is_charging {
-            if is_light {
-                Color32::from_rgb(2, 132, 199)
-            } else {
-                Color32::from_rgb(56, 189, 248)
-            }
-        } else if pct <= crit_threshold {
+        let base_color = Self::battery_level_color(
+            pct,
+            is_charging,
+            low_threshold,
+            crit_threshold,
+            is_light,
+        );
+        let fill_color = if !is_charging && pct <= crit_threshold {
             let alpha = (200.0 + 55.0 * pulse_alpha) as u8;
-            Color32::from_rgba_premultiplied(239, 68, 68, alpha) // Red pulse
-        } else if pct <= low_threshold {
-            Color32::from_rgb(245, 158, 11) // Amber
-        } else if pct > 50 {
-            Color32::from_rgb(34, 197, 94) // Mint Emerald
+            Color32::from_rgba_premultiplied(base_color.r(), base_color.g(), base_color.b(), alpha)
         } else {
-            Color32::from_rgb(132, 204, 22) // Lime
+            base_color
         };
 
         // Battery outer shell

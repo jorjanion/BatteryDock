@@ -86,15 +86,13 @@ impl SettingsWindow {
         crit_thresh: u8,
         lang: crate::i18n::Language,
     ) {
-        let accent = if is_charging {
-            egui::Color32::from_rgb(56, 189, 248)
-        } else if current_pct <= crit_thresh {
-            egui::Color32::from_rgb(239, 68, 68)
-        } else if current_pct <= low_thresh {
-            egui::Color32::from_rgb(245, 158, 11)
-        } else {
-            egui::Color32::from_rgb(34, 197, 94)
-        };
+        let accent = crate::ui::icons::DevicePainter::battery_level_color(
+            current_pct,
+            is_charging,
+            low_thresh,
+            crit_thresh,
+            false,
+        );
         let fill_col = egui::Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 30);
 
         ui.horizontal(|ui| {
@@ -428,15 +426,15 @@ impl SettingsWindow {
                                             ui.add_space(4.0);
                                         }
 
-                                        let color = if dev.is_charging {
-                                            egui::Color32::from_rgb(56, 189, 248)
-                                        } else if dev.percentage <= config.critical_battery_threshold {
-                                            egui::Color32::from_rgb(239, 68, 68)
-                                        } else if dev.percentage <= config.low_battery_threshold {
-                                            egui::Color32::from_rgb(245, 158, 11)
-                                        } else {
-                                            egui::Color32::from_rgb(34, 197, 94)
-                                        };
+                                        let (dev_low, dev_crit) = config.get_device_thresholds(&dev.id);
+                                        let color =
+                                            crate::ui::icons::DevicePainter::battery_level_color(
+                                                dev.percentage,
+                                                dev.is_charging,
+                                                dev_low,
+                                                dev_crit,
+                                                false,
+                                            );
 
                                         let label = if dev.is_charging {
                                             format!("{}%{}", dev.percentage, lang.charging_suffix())
