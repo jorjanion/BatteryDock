@@ -218,19 +218,16 @@ impl SettingsWindow {
         }
     }
 
-    pub fn render_contents(
+    pub fn render_header(
         ui: &mut egui::Ui,
         active_tab: &mut SettingsTab,
-        config: &mut AppConfig,
+        config: &AppConfig,
         devices: &[DeviceBattery],
-        history: &batterydock_core::BatteryHistoryStore,
-        on_refresh: impl FnOnce(),
-    ) {
+    ) -> bool {
         let mut should_refresh = false;
         let lang = config.language;
 
         // Sleek Windows 11 Fluent Header
-        ui.add_space(4.0);
         ui.horizontal(|ui| {
             ui.heading("BatteryDock");
             ui.add_space(4.0);
@@ -320,7 +317,17 @@ impl SettingsWindow {
             );
         });
 
-        ui.add_space(10.0);
+        should_refresh
+    }
+
+    pub fn render_contents(
+        ui: &mut egui::Ui,
+        active_tab: &mut SettingsTab,
+        config: &mut AppConfig,
+        devices: &[DeviceBattery],
+        history: &batterydock_core::BatteryHistoryStore,
+    ) {
+        let lang = config.language;
 
         let card_frame = egui::Frame::NONE
             .fill(egui::Color32::from_rgb(26, 28, 34))
@@ -627,11 +634,17 @@ impl SettingsWindow {
                 card_frame.show(ui, |ui| {
                     ui.set_min_width(ui.available_width());
                     ui.label(
-                        egui::RichText::new(lang.heading_alert_thresholds())
+                        egui::RichText::new(lang.heading_notifications())
                             .strong()
                             .size(13.0),
                     );
-                    ui.add_space(6.0);
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new(lang.heading_alert_thresholds())
+                            .size(11.5)
+                            .weak(),
+                    );
+                    ui.add_space(4.0);
 
                     ui.horizontal(|ui| {
                         ui.label(lang.low_battery_warning());
@@ -660,17 +673,9 @@ impl SettingsWindow {
                             config.save();
                         }
                     });
-                });
 
-                ui.add_space(8.0);
-
-                card_frame.show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
-                    ui.label(
-                        egui::RichText::new(lang.heading_notifications())
-                            .strong()
-                            .size(13.0),
-                    );
+                    ui.add_space(6.0);
+                    ui.separator();
                     ui.add_space(6.0);
 
                     let mut audio_on = config.audio_alert_enabled;
@@ -1291,10 +1296,6 @@ impl SettingsWindow {
                 });
             }
         }
-
-        if should_refresh {
-            on_refresh();
-        }
     }
 }
 
@@ -1441,6 +1442,29 @@ impl eframe::App for SettingsApp {
         ctx.set_visuals(visuals);
 
         let lang = self.config.language;
+        let engine_ref = self.engine.clone();
+        egui::TopBottomPanel::top("settings_header")
+            .frame(
+                egui::Frame::NONE
+                    .fill(egui::Color32::from_rgb(18, 20, 24))
+                    .inner_margin(egui::Margin {
+                        left: 16,
+                        right: 16,
+                        top: 12,
+                        bottom: 8,
+                    }),
+            )
+            .show(ctx, |ui| {
+                if SettingsWindow::render_header(
+                    ui,
+                    &mut self.active_tab,
+                    &self.config,
+                    &self.devices,
+                ) {
+                    engine_ref.trigger_refresh();
+                }
+            });
+
         egui::TopBottomPanel::bottom("settings_footer")
             .frame(
                 egui::Frame::NONE
@@ -1459,24 +1483,39 @@ impl eframe::App for SettingsApp {
                 });
             });
 
-        let engine_ref = self.engine.clone();
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::NONE
                     .fill(egui::Color32::from_rgb(18, 20, 24))
-                    .inner_margin(egui::Margin::same(16)),
+                    .inner_margin(egui::Margin {
+                        left: 16,
+                        right: 10,
+                        top: 4,
+                        bottom: 12,
+                    }),
             )
             .show(ctx, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    SettingsWindow::render_contents(
-                        ui,
-                        &mut self.active_tab,
-                        &mut self.config,
-                        &self.devices,
-                        &self.history,
-                        move || engine_ref.trigger_refresh(),
-                    );
-                });
+                ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        egui::Frame::NONE
+                            .inner_margin(egui::Margin {
+                                left: 0,
+                                right: 6,
+                                top: 2,
+                                bottom: 4,
+                            })
+                            .show(ui, |ui| {
+                                SettingsWindow::render_contents(
+                                    ui,
+                                    &mut self.active_tab,
+                                    &mut self.config,
+                                    &self.devices,
+                                    &self.history,
+                                );
+                            });
+                    });
             });
 
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
