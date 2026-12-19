@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.5.2] - 2026-12-19
+
+BatteryDock 1.5.2 adds Bluetooth phone detection and iconography, redesigns the settings gear and keyboard icons, fixes scrollbar overlap and left taskbar alignment, unifies battery color tiers and notification settings, and refines Russian wording and autonomy estimates.
+
+### Added
+- **Bluetooth Phone Device Type & Icon (#12)**: Added `DeviceType::Phone` detection for common smartphone brands (while keeping earbuds classified as headsets), a crisp vector smartphone icon, a tray emoji, and localized labels across all 22 languages.
+
+### Fixed
+- **Settings Gear & Keyboard Icons (#12)**: Redesigned the Settings icon as a classic 8-tooth gear and unified the keyboard icon into a crisp 2-row layout matching across both the taskbar pill and main window.
+- **Battery Level Color Consistency (#12)**: Shared a single battery color scale (green, lime, amber/yellow, red) and per-device thresholds across both the taskbar pill and main window.
+- **Left Taskbar Alignment (#12)**: Aligned the `TaskbarLeft` pill flush with the left edge of the taskbar using a symmetric 12px scaled margin.
+- **Scrollbar Overlap & Unified Notifications Card (#12)**: Pinned the top header outside the scroll area, reserved a dedicated gutter for the solid scrollbar so it never overlaps cards or buttons, and merged alert thresholds and notification controls into a single card.
+- **Russian Localization (#12)**: Changed `Пороги уведомлений о заряде` to `Уведомления об уровне заряда` and shortened `Все устройства заряжены` to `Всё заряжено` to avoid repeating `устройства` on the same line (feedback by @flou666).
+- **Battery Autonomy Estimates (#12)**: Tuned baseline category hours for more realistic remaining-time estimates and weighted empirical discharge readings higher once enough drop data is collected.
+
+---
+
 ## [1.5.1] - 2026-12-18
 
 BatteryDock 1.5.1 redesigns the Settings window header with corner refresh and settings icons, unifies Alerts and Customization into a single Settings view, adds a dynamic battery status indicator, redraws the keyboard icon, and fixes per-device settings expansion.
