@@ -875,15 +875,15 @@ mod tests {
             "Dispositivos conectados (2)"
         );
 
-        assert_eq!(Language::Russian.status_nominal(0), "Все устройства заряжены • 0 активных устройств");
-        assert_eq!(Language::Russian.status_nominal(1), "Все устройства заряжены • 1 активное устройство");
-        assert_eq!(Language::Russian.status_nominal(2), "Все устройства заряжены • 2 активных устройства");
-        assert_eq!(Language::Russian.status_nominal(3), "Все устройства заряжены • 3 активных устройства");
-        assert_eq!(Language::Russian.status_nominal(4), "Все устройства заряжены • 4 активных устройства");
-        assert_eq!(Language::Russian.status_nominal(5), "Все устройства заряжены • 5 активных устройств");
-        assert_eq!(Language::Russian.status_nominal(11), "Все устройства заряжены • 11 активных устройств");
-        assert_eq!(Language::Russian.status_nominal(21), "Все устройства заряжены • 21 активное устройство");
-        assert_eq!(Language::Russian.status_nominal(22), "Все устройства заряжены • 22 активных устройства");
+        assert_eq!(Language::Russian.status_nominal(0), "Всё заряжено • 0 активных устройств");
+        assert_eq!(Language::Russian.status_nominal(1), "Всё заряжено • 1 активное устройство");
+        assert_eq!(Language::Russian.status_nominal(2), "Всё заряжено • 2 активных устройства");
+        assert_eq!(Language::Russian.status_nominal(3), "Всё заряжено • 3 активных устройства");
+        assert_eq!(Language::Russian.status_nominal(4), "Всё заряжено • 4 активных устройства");
+        assert_eq!(Language::Russian.status_nominal(5), "Всё заряжено • 5 активных устройств");
+        assert_eq!(Language::Russian.status_nominal(11), "Всё заряжено • 11 активных устройств");
+        assert_eq!(Language::Russian.status_nominal(21), "Всё заряжено • 21 активное устройство");
+        assert_eq!(Language::Russian.status_nominal(22), "Всё заряжено • 22 активных устройства");
 
         assert_eq!(Language::Russian.status_needs_charge(1), "Требуется подзарядка • 1 активное устройство");
         assert_eq!(Language::Russian.status_needs_charge(2), "Требуется подзарядка • 2 активных устройства");
