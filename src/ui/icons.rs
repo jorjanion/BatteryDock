@@ -1,167 +1,371 @@
 use batterydock_core::DeviceType;
-use egui::{Color32, Pos2, Rect, Stroke, StrokeKind, Vec2};
+use egui::{Color32, ColorImage, Pos2, Rect, Stroke, StrokeKind, TextureHandle, TextureOptions, Vec2};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum IconKind {
+    Headset,
+    Mouse,
+    Keyboard,
+    Gamepad,
+    VRHeadset,
+    Wheel,
+    Camera,
+    Phone,
+    Unknown,
+    SettingsGear,
+    Refresh,
+}
+
+impl From<DeviceType> for IconKind {
+    fn from(dt: DeviceType) -> Self {
+        match dt {
+            DeviceType::Headset => Self::Headset,
+            DeviceType::Mouse => Self::Mouse,
+            DeviceType::Keyboard => Self::Keyboard,
+            DeviceType::Gamepad => Self::Gamepad,
+            DeviceType::VRHeadset => Self::VRHeadset,
+            DeviceType::Wheel => Self::Wheel,
+            DeviceType::Camera => Self::Camera,
+            DeviceType::Phone => Self::Phone,
+            DeviceType::Unknown => Self::Unknown,
+        }
+    }
+}
+
+#[inline]
+fn sd_circle(p: Vec2, c: Vec2, r: f32) -> f32 {
+    (p - c).length() - r
+}
+
+#[inline]
+fn sd_rounded_box(p: Vec2, c: Vec2, half_size: Vec2, radius: f32) -> f32 {
+    let r = radius.min(half_size.x).min(half_size.y).max(0.0);
+    let qx = (p.x - c.x).abs() - half_size.x + r;
+    let qy = (p.y - c.y).abs() - half_size.y + r;
+    let outside = Vec2::new(qx.max(0.0), qy.max(0.0)).length();
+    let inside = qx.max(qy).min(0.0);
+    outside + inside - r
+}
+
+#[inline]
+fn sd_rounded_box_stroke(p: Vec2, c: Vec2, half_size: Vec2, outer_r: f32, thickness: f32) -> f32 {
+    let outer = sd_rounded_box(p, c, half_size, outer_r);
+    let inner_half = Vec2::new(
+        (half_size.x - thickness).max(0.0),
+        (half_size.y - thickness).max(0.0),
+    );
+    let inner_r = (outer_r - thickness).max(0.0);
+    let inner = sd_rounded_box(p, c, inner_half, inner_r);
+    outer.max(-inner)
+}
+
+#[inline]
+fn sd_segment(p: Vec2, a: Vec2, b: Vec2, half_thickness: f32) -> f32 {
+    let pa = p - a;
+    let ba = b - a;
+    let denom = ba.length_sq();
+    let h = if denom > 1e-6 {
+        (pa.dot(ba) / denom).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (pa - ba * h).length() - half_thickness
+}
+
+#[inline]
+fn sd_triangle(p: Vec2, a: Vec2, b: Vec2, c: Vec2) -> f32 {
+    let e0 = b - a;
+    let e1 = c - b;
+    let e2 = a - c;
+    let v0 = p - a;
+    let v1 = p - b;
+    let v2 = p - c;
+
+    let pq0 = v0 - e0 * (v0.dot(e0) / e0.length_sq().max(1e-6)).clamp(0.0, 1.0);
+    let pq1 = v1 - e1 * (v1.dot(e1) / e1.length_sq().max(1e-6)).clamp(0.0, 1.0);
+    let pq2 = v2 - e2 * (v2.dot(e2) / e2.length_sq().max(1e-6)).clamp(0.0, 1.0);
+
+    let s = (e0.x * e2.y - e0.y * e2.x).signum();
+    let d0 = Vec2::new(pq0.length_sq(), s * (v0.x * e0.y - v0.y * e0.x));
+    let d1 = Vec2::new(pq1.length_sq(), s * (v1.x * e1.y - v1.y * e1.x));
+    let d2 = Vec2::new(pq2.length_sq(), s * (v2.x * e2.y - v2.y * e2.x));
+    let min_dist_sq = d0.x.min(d1.x).min(d2.x);
+    let min_sign = d0.y.min(d1.y).min(d2.y);
+    -min_dist_sq.sqrt() * min_sign.signum()
+}
+
+/// Evaluates the signed distance field (negative inside, positive outside)
+/// in normalized `[-1.0, 1.0]` coordinates (`+y` down).
+fn eval_icon_sdf(kind: IconKind, p: Vec2) -> f32 {
+    match kind {
+        IconKind::SettingsGear => {
+            // Classic 8-tooth settings cog with exact 8-way rotational & mirror symmetry
+            let r = p.length();
+            let d_ring = (r - 0.62).max(0.28 - r);
+
+            let sector = std::f32::consts::FRAC_PI_4;
+            let angle = p.y.atan2(p.x);
+            let a = (angle + sector * 0.5).rem_euclid(sector) - sector * 0.5;
+            let tx = r * a.cos();
+            let ty = (r * a.sin()).abs();
+
+            // Tapered trapezoidal tooth from tx=0.52..0.88, width tapering from 0.165 to 0.115
+            let t = ((tx - 0.52) / 0.36).clamp(0.0, 1.0);
+            let hw = 0.165 - 0.050 * t;
+            let d_tooth = sd_rounded_box(
+                Vec2::new(tx, ty),
+                Vec2::new(0.70, 0.0),
+                Vec2::new(0.18, hw),
+                0.045,
+            );
+
+            d_ring.min(d_tooth)
+        }
+        IconKind::Keyboard => {
+            // Crisp 2-row Lucide/Fluent keyboard with exact horizontal symmetry
+            let mut d = sd_rounded_box_stroke(p, Vec2::ZERO, Vec2::new(0.90, 0.62), 0.18, 0.145);
+
+            // Top row: 4 evenly spaced keys
+            let key_half = Vec2::new(0.095, 0.095);
+            for kx in [-0.495_f32, -0.165, 0.165, 0.495] {
+                d = d.min(sd_rounded_box(p, Vec2::new(kx, -0.19), key_half, 0.025));
+            }
+
+            // Bottom row: left modifier, centered wide spacebar, right modifier
+            for kx in [-0.495_f32, 0.495] {
+                d = d.min(sd_rounded_box(p, Vec2::new(kx, 0.19), key_half, 0.025));
+            }
+            d = d.min(sd_rounded_box(
+                p,
+                Vec2::new(0.0, 0.19),
+                Vec2::new(0.255, 0.095),
+                0.025,
+            ));
+            d
+        }
+        IconKind::Refresh => {
+            // Two crisp clockwise circular arcs with solid triangular arrowheads
+            let r = p.length();
+            let radius = 0.58_f32;
+            let half_stroke = 0.095_f32;
+            let angle = p.y.atan2(p.x);
+
+            let arc_sdf = |start_deg: f32, end_deg: f32| -> f32 {
+                let s_rad = start_deg.to_radians();
+                let e_rad = end_deg.to_radians();
+                let mid = (s_rad + e_rad) * 0.5;
+                let half_span = (e_rad - s_rad) * 0.5;
+                let rel = (angle - mid + std::f32::consts::PI)
+                    .rem_euclid(std::f32::consts::TAU)
+                    - std::f32::consts::PI;
+                let d_arc = if rel.abs() <= half_span {
+                    (r - radius).abs() - half_stroke
+                } else {
+                    let p_start = Vec2::new(radius * s_rad.cos(), radius * s_rad.sin());
+                    let p_end = Vec2::new(radius * e_rad.cos(), radius * e_rad.sin());
+                    (p - p_start).length().min((p - p_end).length()) - half_stroke
+                };
+
+                // Arrowhead at clockwise tip (end_deg)
+                let tip_base = Vec2::new(radius * e_rad.cos(), radius * e_rad.sin());
+                let tangent = Vec2::new(-e_rad.sin(), e_rad.cos());
+                let outward = Vec2::new(e_rad.cos(), e_rad.sin());
+                let tip = tip_base + tangent * 0.13;
+                let base_center = tip_base - tangent * 0.24;
+                let v_out = base_center + outward * 0.23;
+                let v_in = base_center - outward * 0.23;
+                d_arc.min(sd_triangle(p, tip, v_out, v_in))
+            };
+
+            arc_sdf(-148.0, -32.0).min(arc_sdf(32.0, 148.0))
+        }
+        IconKind::Phone => {
+            let mut d = sd_rounded_box_stroke(p, Vec2::ZERO, Vec2::new(0.52, 0.86), 0.18, 0.135);
+            d = d.min(sd_rounded_box(
+                p,
+                Vec2::new(0.0, -0.57),
+                Vec2::new(0.16, 0.055),
+                0.045,
+            ));
+            d = d.min(sd_rounded_box(
+                p,
+                Vec2::new(0.0, 0.57),
+                Vec2::new(0.21, 0.055),
+                0.045,
+            ));
+            d
+        }
+        IconKind::Mouse => {
+            let mut d = sd_rounded_box_stroke(p, Vec2::ZERO, Vec2::new(0.54, 0.84), 0.50, 0.145);
+            d = d.min(sd_rounded_box(
+                p,
+                Vec2::new(0.0, -0.34),
+                Vec2::new(0.085, 0.20),
+                0.075,
+            ));
+            d
+        }
+        IconKind::Headset => {
+            // Smooth top headband arc + cushioned ear cups
+            let band_center = Vec2::new(0.0, 0.06);
+            let q = p - band_center;
+            let band_r = 0.66_f32;
+            let half_stroke = 0.095_f32;
+            let d_band = if q.y <= 0.05 {
+                (q.length() - band_r).abs() - half_stroke
+            } else {
+                let left_end = Vec2::new(-band_r, 0.05);
+                let right_end = Vec2::new(band_r, 0.05);
+                (q - left_end).length().min((q - right_end).length()) - half_stroke
+            };
+            let cup_half = Vec2::new(0.19, 0.36);
+            let left_cup = sd_rounded_box(p, Vec2::new(-0.62, 0.30), cup_half, 0.14);
+            let right_cup = sd_rounded_box(p, Vec2::new(0.62, 0.30), cup_half, 0.14);
+            d_band.min(left_cup).min(right_cup)
+        }
+        IconKind::Gamepad => {
+            let mut d = sd_rounded_box_stroke(p, Vec2::ZERO, Vec2::new(0.88, 0.60), 0.44, 0.145);
+            // Left D-pad cross
+            d = d.min(sd_rounded_box(
+                p,
+                Vec2::new(-0.40, 0.0),
+                Vec2::new(0.19, 0.065),
+                0.03,
+            ));
+            d = d.min(sd_rounded_box(
+                p,
+                Vec2::new(-0.40, 0.0),
+                Vec2::new(0.065, 0.19),
+                0.03,
+            ));
+            // Right action buttons
+            d = d.min(sd_circle(p, Vec2::new(0.46, -0.10), 0.095));
+            d = d.min(sd_circle(p, Vec2::new(0.28, 0.10), 0.095));
+            d
+        }
+        IconKind::VRHeadset => {
+            let visor = sd_rounded_box(p, Vec2::new(0.0, -0.02), Vec2::new(0.88, 0.50), 0.32);
+            let nose_cut = sd_rounded_box(p, Vec2::new(0.0, 0.46), Vec2::new(0.22, 0.24), 0.12);
+            let outer = visor.max(-nose_cut);
+            let left_lens = sd_circle(p, Vec2::new(-0.36, -0.04), 0.17);
+            let right_lens = sd_circle(p, Vec2::new(0.36, -0.04), 0.17);
+            outer.max(-left_lens).max(-right_lens)
+        }
+        IconKind::Wheel => {
+            let r = p.length();
+            let ring = (r - 0.80).max(0.63 - r);
+            let hub = sd_circle(p, Vec2::ZERO, 0.22);
+            let s_left = sd_segment(p, Vec2::new(-0.70, 0.0), Vec2::new(0.70, 0.0), 0.085);
+            let s_bot = sd_segment(p, Vec2::new(0.0, 0.0), Vec2::new(0.0, 0.70), 0.085);
+            ring.min(hub).min(s_left).min(s_bot)
+        }
+        IconKind::Camera => {
+            let body = sd_rounded_box_stroke(
+                p,
+                Vec2::new(0.0, 0.10),
+                Vec2::new(0.86, 0.58),
+                0.18,
+                0.14,
+            );
+            let bump = sd_rounded_box(
+                p,
+                Vec2::new(0.0, -0.52),
+                Vec2::new(0.30, 0.14),
+                0.08,
+            );
+            let lens_r = (p - Vec2::new(0.0, 0.10)).length();
+            let lens = (lens_r - 0.30).max(0.16 - lens_r);
+            body.min(bump).min(lens)
+        }
+        IconKind::Unknown => {
+            let frame = sd_rounded_box_stroke(p, Vec2::ZERO, Vec2::new(0.68, 0.68), 0.24, 0.14);
+            let dot = sd_circle(p, Vec2::ZERO, 0.18);
+            frame.min(dot)
+        }
+    }
+}
+
+/// Rasterizes an icon SDF into straight white-with-alpha RGBA bytes (`[px * px * 4]`)
+/// using 6x6 subpixel supersampling for crisp, mirror-symmetric anti-aliasing.
+fn rasterize_icon_rgba(kind: IconKind, px: usize) -> Vec<u8> {
+    const SS: usize = 6;
+    const INV_SS_SQ: f32 = 1.0 / (SS * SS) as f32;
+
+    let mut rgba = vec![0u8; px * px * 4];
+    let inv_px = 1.0 / px as f32;
+
+    for row in 0..px {
+        for col in 0..px {
+            let mut hits = 0u32;
+            for sy in 0..SS {
+                let ny = ((row as f32 + (sy as f32 + 0.5) / SS as f32) * inv_px) * 2.0 - 1.0;
+                for sx in 0..SS {
+                    let nx = ((col as f32 + (sx as f32 + 0.5) / SS as f32) * inv_px) * 2.0 - 1.0;
+                    if eval_icon_sdf(kind, Vec2::new(nx, ny)) <= 0.0 {
+                        hits += 1;
+                    }
+                }
+            }
+            let alpha = ((hits as f32 * INV_SS_SQ) * 255.0).round() as u8;
+            let idx = (row * px + col) * 4;
+            rgba[idx] = 255;
+            rgba[idx + 1] = 255;
+            rgba[idx + 2] = 255;
+            rgba[idx + 3] = alpha;
+        }
+    }
+    rgba
+}
+
+fn paint_sdf_icon(painter: &egui::Painter, rect: Rect, kind: IconKind, color: Color32) {
+    let ppp = painter.pixels_per_point().max(1.0);
+    let px = (rect.width().min(rect.height()) * ppp)
+        .round()
+        .clamp(16.0, 128.0) as usize;
+
+    let cache_id = egui::Id::new(("batterydock_sdf_icon_v1", kind, px));
+    let ctx = painter.ctx();
+    let tex: TextureHandle = if let Some(existing) = ctx.data(|d| d.get_temp::<TextureHandle>(cache_id))
+    {
+        existing
+    } else {
+        let rgba = rasterize_icon_rgba(kind, px);
+        let image = ColorImage::from_rgba_unmultiplied([px, px], &rgba);
+        let handle = ctx.load_texture(
+            format!("bd_icon_{kind:?}_{px}"),
+            image,
+            TextureOptions::LINEAR,
+        );
+        ctx.data_mut(|d| d.insert_temp(cache_id, handle.clone()));
+        handle
+    };
+
+    // Snap destination rect to exact physical pixel boundaries so 1 texel = 1 physical pixel
+    let snapped_min = Pos2::new(
+        (rect.center().x * ppp - px as f32 * 0.5).round() / ppp,
+        (rect.center().y * ppp - px as f32 * 0.5).round() / ppp,
+    );
+    let snapped_rect = Rect::from_min_size(snapped_min, Vec2::splat(px as f32 / ppp));
+
+    painter.image(
+        tex.id(),
+        snapped_rect,
+        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+        color,
+    );
+}
 
 pub struct DevicePainter;
 
 impl DevicePainter {
-    /// Draws a crisp, vector-rendered device icon
+    /// Draws a crisp, pixel-snapped supersampled device icon
     pub fn paint_device_icon(
         painter: &egui::Painter,
         rect: Rect,
         device_type: DeviceType,
         color: Color32,
     ) {
-        let center = rect.center();
-        let size = rect.size();
-        let stroke = Stroke::new(1.5_f32, color);
-
-        match device_type {
-            DeviceType::Headset => {
-                // Headband arc
-                let arc_radius = size.x * 0.35;
-                let arc_center = Pos2::new(center.x, center.y - 1.0);
-                let mut points = Vec::new();
-                for i in 0..=12 {
-                    let angle = std::f32::consts::PI + (std::f32::consts::PI * i as f32 / 12.0);
-                    points.push(Pos2::new(
-                        arc_center.x + arc_radius * angle.cos(),
-                        arc_center.y + arc_radius * 0.7 * angle.sin(),
-                    ));
-                }
-                painter.add(egui::Shape::line(points, stroke));
-
-                // Left ear cup
-                let cup_w = 3.5;
-                let cup_h = 7.0;
-                let left_cup = Rect::from_center_size(
-                    Pos2::new(center.x - arc_radius, center.y + 1.0),
-                    Vec2::new(cup_w, cup_h),
-                );
-                painter.rect_filled(left_cup, 2.0, color);
-
-                // Right ear cup
-                let right_cup = Rect::from_center_size(
-                    Pos2::new(center.x + arc_radius, center.y + 1.0),
-                    Vec2::new(cup_w, cup_h),
-                );
-                painter.rect_filled(right_cup, 2.0, color);
-            }
-            DeviceType::Mouse => {
-                // Mouse body
-                let mouse_rect = Rect::from_center_size(center, Vec2::new(10.0, 15.0));
-                painter.rect_stroke(mouse_rect, 5.0, stroke, StrokeKind::Inside);
-
-                // Mouse wheel / divider line
-                painter.line_segment(
-                    [
-                        Pos2::new(center.x, center.y - 6.0),
-                        Pos2::new(center.x, center.y - 1.0),
-                    ],
-                    Stroke::new(1.2_f32, color),
-                );
-            }
-            DeviceType::Keyboard => {
-                let s = (size.x.min(size.y) / 16.0).clamp(0.85, 1.5);
-                let kb_rect = Rect::from_center_size(center, Vec2::new(16.0 * s, 11.0 * s));
-                painter.rect_stroke(
-                    kb_rect,
-                    2.0 * s,
-                    Stroke::new(1.5 * s, color),
-                    StrokeKind::Inside,
-                );
-
-                // Top row: 4 crisp keycaps
-                let key_size = Vec2::new(2.0 * s, 1.8 * s);
-                for dx in [-4.5 * s, -1.5 * s, 1.5 * s, 4.5 * s] {
-                    let key_rect = Rect::from_center_size(
-                        Pos2::new(center.x + dx, center.y - 1.8 * s),
-                        key_size,
-                    );
-                    painter.rect_filled(key_rect, 0.4 * s, color);
-                }
-
-                // Bottom row: side keys and wide spacebar
-                for dx in [-4.5 * s, 4.5 * s] {
-                    let key_rect = Rect::from_center_size(
-                        Pos2::new(center.x + dx, center.y + 1.8 * s),
-                        key_size,
-                    );
-                    painter.rect_filled(key_rect, 0.4 * s, color);
-                }
-                let space_rect = Rect::from_center_size(
-                    Pos2::new(center.x, center.y + 1.8 * s),
-                    Vec2::new(5.2 * s, 1.8 * s),
-                );
-                painter.rect_filled(space_rect, 0.4 * s, color);
-            }
-            DeviceType::Gamepad => {
-                // Gamepad body
-                let pad_rect = Rect::from_center_size(center, Vec2::new(16.0, 11.0));
-                painter.rect_stroke(pad_rect, 4.0, stroke, StrokeKind::Inside);
-
-                // D-pad cross on left
-                painter.circle_filled(Pos2::new(center.x - 4.5, center.y), 1.6, color);
-
-                // Action buttons on right
-                painter.circle_filled(Pos2::new(center.x + 4.5, center.y), 1.4, color);
-            }
-            DeviceType::VRHeadset => {
-                // Visor shape
-                let vr_rect = Rect::from_center_size(center, Vec2::new(16.0, 9.0));
-                painter.rect_filled(vr_rect, 4.0, color);
-
-                // Lens bridge cutout
-                let bridge = Rect::from_center_size(
-                    Pos2::new(center.x, center.y + 3.0),
-                    Vec2::new(4.0, 3.0),
-                );
-                painter.rect_filled(bridge, 1.0, Color32::from_black_alpha(200));
-            }
-            DeviceType::Wheel => {
-                // Steering wheel circle
-                painter.circle_stroke(center, 7.0, stroke);
-                // Center hub
-                painter.circle_filled(center, 2.0, color);
-                // Horizontal spokes
-                painter.line_segment(
-                    [
-                        Pos2::new(center.x - 7.0, center.y),
-                        Pos2::new(center.x + 7.0, center.y),
-                    ],
-                    stroke,
-                );
-            }
-            DeviceType::Camera => {
-                let body = Rect::from_center_size(center, Vec2::new(15.0, 10.0));
-                painter.rect_stroke(body, 2.0, stroke, StrokeKind::Inside);
-                painter.circle_stroke(center, 3.0, stroke);
-            }
-            DeviceType::Phone => {
-                let s = (size.x.min(size.y) / 18.0).clamp(0.85, 1.5);
-                let body = Rect::from_center_size(center, Vec2::new(9.5 * s, 15.5 * s));
-                painter.rect_stroke(
-                    body,
-                    2.0 * s,
-                    Stroke::new(1.4 * s, color),
-                    StrokeKind::Inside,
-                );
-                let speaker = Rect::from_center_size(
-                    Pos2::new(center.x, center.y - 5.2 * s),
-                    Vec2::new(3.0 * s, 1.1 * s),
-                );
-                painter.rect_filled(speaker, 0.5 * s, color);
-                let home_bar = Rect::from_center_size(
-                    Pos2::new(center.x, center.y + 5.2 * s),
-                    Vec2::new(3.6 * s, 1.1 * s),
-                );
-                painter.rect_filled(home_bar, 0.5 * s, color);
-            }
-            DeviceType::Unknown => {
-                let rect = Rect::from_center_size(center, Vec2::new(12.0, 12.0));
-                painter.rect_stroke(rect, 3.0, stroke, StrokeKind::Inside);
-                painter.circle_filled(center, 1.5, color);
-            }
-        }
+        paint_sdf_icon(painter, rect, IconKind::from(device_type), color);
     }
 
     /// Draws a modern, rounded battery bar with percentage fill and charging icon
@@ -329,66 +533,106 @@ impl DevicePainter {
         Self::draw_bolt_triangles(painter, center, half_w, half_h, gold);
     }
 
-    /// Draws a classic 8-tooth vector settings gear icon
+    /// Draws a classic 8-tooth pixel-snapped supersampled settings gear icon
     pub fn paint_settings_gear(painter: &egui::Painter, rect: Rect, color: Color32) {
-        let center = rect.center();
-        let outer_r = (rect.width().min(rect.height()) * 0.44).max(4.0);
-        let ring_r = outer_r * 0.68;
-
-        for i in 0..8 {
-            let angle = (i as f32) * std::f32::consts::FRAC_PI_4;
-            let dx = angle.cos();
-            let dy = angle.sin();
-            painter.line_segment(
-                [
-                    Pos2::new(
-                        center.x + dx * ring_r * 0.92,
-                        center.y + dy * ring_r * 0.92,
-                    ),
-                    Pos2::new(center.x + dx * outer_r, center.y + dy * outer_r),
-                ],
-                Stroke::new(2.2_f32, color),
-            );
-        }
-        painter.circle_stroke(center, ring_r, Stroke::new(2.1_f32, color));
+        paint_sdf_icon(painter, rect, IconKind::SettingsGear, color);
     }
 
-    /// Draws a clean vector two-arrow circular refresh icon
+    /// Draws a clean pixel-snapped supersampled two-arrow circular refresh icon
     pub fn paint_refresh_icon(painter: &egui::Painter, rect: Rect, color: Color32) {
-        let center = rect.center();
-        let radius = (rect.width().min(rect.height()) * 0.36).max(4.0);
-        let stroke = Stroke::new(1.5_f32, color);
+        paint_sdf_icon(painter, rect, IconKind::Refresh, color);
+    }
+}
 
-        let draw_arc_with_arrow = |start_deg: f32, end_deg: f32| {
-            let steps = 12;
-            let mut pts = Vec::with_capacity(steps + 1);
-            for i in 0..=steps {
-                let t = i as f32 / steps as f32;
-                let angle = (start_deg + (end_deg - start_deg) * t).to_radians();
-                pts.push(Pos2::new(
-                    center.x + radius * angle.cos(),
-                    center.y + radius * angle.sin(),
-                ));
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn alpha_at(rgba: &[u8], px: usize, col: usize, row: usize) -> u8 {
+        rgba[(row * px + col) * 4 + 3]
+    }
+
+    #[test]
+    fn test_sdf_icons_exact_mirror_and_gear_rotational_symmetry() {
+        let symmetric_icons = [
+            IconKind::Keyboard,
+            IconKind::SettingsGear,
+            IconKind::Phone,
+            IconKind::Mouse,
+            IconKind::Headset,
+            IconKind::VRHeadset,
+            IconKind::Wheel,
+            IconKind::Camera,
+            IconKind::Unknown,
+        ];
+
+        for &px in &[16usize, 18, 24, 32] {
+            for &kind in &symmetric_icons {
+                let rgba = rasterize_icon_rgba(kind, px);
+                for row in 0..px {
+                    for col in 0..px {
+                        let left = alpha_at(&rgba, px, col, row);
+                        let right = alpha_at(&rgba, px, px - 1 - col, row);
+                        assert_eq!(
+                            left, right,
+                            "{kind:?} at {px}px not mirror-symmetric at ({col},{row}): {left} != {right}"
+                        );
+                    }
+                }
             }
-            painter.add(egui::Shape::line(pts, stroke));
 
-            // Arrowhead at end_deg pointing along clockwise tangent
-            let end_rad = end_deg.to_radians();
-            let tip = Pos2::new(
-                center.x + radius * end_rad.cos(),
-                center.y + radius * end_rad.sin(),
+            // SettingsGear must also be vertically and diagonally symmetric (exact 8-way symmetry)
+            let gear = rasterize_icon_rgba(IconKind::SettingsGear, px);
+            for row in 0..px {
+                for col in 0..px {
+                    let a = alpha_at(&gear, px, col, row);
+                    let v = alpha_at(&gear, px, col, px - 1 - row);
+                    let t = alpha_at(&gear, px, row, col);
+                    assert_eq!(
+                        a, v,
+                        "SettingsGear at {px}px not vertically symmetric at ({col},{row})"
+                    );
+                    assert_eq!(
+                        a, t,
+                        "SettingsGear at {px}px not diagonally symmetric at ({col},{row})"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_keyboard_icon_has_distinct_keys_and_centered_spacebar_at_16_and_18() {
+        for &px in &[16usize, 18] {
+            let rgba = rasterize_icon_rgba(IconKind::Keyboard, px);
+            // Bottom key row center is ny = +0.19 -> row = ((0.19 + 1.0) / 2.0 * px).floor()
+            let bot_row = (((0.19 + 1.0) * 0.5) * px as f32).floor() as usize;
+            let row_alphas: Vec<u8> = (0..px).map(|c| alpha_at(&rgba, px, c, bot_row)).collect();
+
+            // Center of spacebar must be bright
+            let center_a = row_alphas[px / 2];
+            assert!(
+                center_a >= 180,
+                "Keyboard spacebar center should be bright at {px}px, got {center_a}: {row_alphas:?}"
             );
-            let tangent = Vec2::new(-end_rad.sin(), end_rad.cos());
-            let outward = Vec2::new(end_rad.cos(), end_rad.sin());
-            let head_len = (radius * 0.45).max(2.4);
-            let wing = (radius * 0.32).max(1.8);
-            let back = tip - tangent * head_len;
-            painter.line_segment([tip, back + outward * wing], stroke);
-            painter.line_segment([tip, back - outward * wing], stroke);
-        };
 
-        // Top-right clockwise arc and bottom-left clockwise arc
-        draw_arc_with_arrow(-145.0, -25.0);
-        draw_arc_with_arrow(35.0, 155.0);
+            // Gap column between left key (x=-0.495) and spacebar (x=-0.255) is around nx=-0.33
+            let gap_col = (((-0.33 + 1.0) * 0.5) * px as f32).floor() as usize;
+            let left_gap = row_alphas[gap_col];
+            let right_gap = row_alphas[px - 1 - gap_col];
+            assert_eq!(left_gap, right_gap);
+            assert!(
+                left_gap <= 96,
+                "Keyboard left/right spacebar gaps must stay open at {px}px, got {left_gap}: {row_alphas:?}"
+            );
+
+            // Midline row between top and bottom key rows (ny = 0.0) must be clear inside the frame
+            let mid_row = px / 2;
+            let mid_center = alpha_at(&rgba, px, px / 2, mid_row);
+            assert!(
+                mid_center <= 64,
+                "Keyboard row divider gap must stay open at {px}px, got {mid_center}"
+            );
+        }
     }
 }
