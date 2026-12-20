@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.5.3] - 2026-12-20
+
+BatteryDock 1.5.3 replaces raw vector primitive icon drawing with a pixel-snapped 6x6 supersampled SDF icon renderer so all peripheral, gear, and refresh icons render sharply and identically across both the taskbar pill and the main window.
+
+### Fixed
+- **Crisp, Identical Icons Across Taskbar and Window (#12)**: Switched all device icons (`Keyboard`, `Phone`, `Mouse`, `Headset`, `Gamepad`, `VRHeadset`, `Wheel`, `Camera`, `Unknown`), the 8-tooth Settings gear icon, and the Refresh icon to cached pixel-snapped supersampled RGBA textures, eliminating subpixel key merging on the keyboard icon and uneven tooth rendering on the gear icon at 16x16 and 18x18 (reported by @flou666).
+
+---
+
 ## [1.5.2] - 2026-12-19
 
 BatteryDock 1.5.2 adds Bluetooth phone detection and iconography, redesigns the settings gear and keyboard icons, fixes scrollbar overlap and left taskbar alignment, unifies battery color tiers and notification settings, and refines Russian wording and autonomy estimates.
