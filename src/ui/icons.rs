@@ -122,24 +122,25 @@ fn eval_icon_sdf(kind: IconKind, p: Vec2) -> f32 {
             d_ring.min(d_tooth)
         }
         IconKind::Keyboard => {
-            // Crisp 2-row Lucide/Fluent keyboard with exact horizontal symmetry
-            let mut d = sd_rounded_box_stroke(p, Vec2::ZERO, Vec2::new(0.90, 0.62), 0.18, 0.145);
+            // Crisp 2-row keyboard with wide inter-key spacing so all 4 top keys
+            // stay cleanly separated at both 16x16 (status bar) and 18x18 (app)
+            let mut d = sd_rounded_box_stroke(p, Vec2::ZERO, Vec2::new(0.94, 0.64), 0.16, 0.13);
 
             // Top row: 4 evenly spaced keys
-            let key_half = Vec2::new(0.095, 0.095);
-            for kx in [-0.495_f32, -0.165, 0.165, 0.495] {
-                d = d.min(sd_rounded_box(p, Vec2::new(kx, -0.19), key_half, 0.025));
+            let key_half = Vec2::new(0.085, 0.085);
+            for kx in [-0.5625_f32, -0.1875, 0.1875, 0.5625] {
+                d = d.min(sd_rounded_box(p, Vec2::new(kx, -0.1875), key_half, 0.02));
             }
 
             // Bottom row: left modifier, centered wide spacebar, right modifier
-            for kx in [-0.495_f32, 0.495] {
-                d = d.min(sd_rounded_box(p, Vec2::new(kx, 0.19), key_half, 0.025));
+            for kx in [-0.5625_f32, 0.5625] {
+                d = d.min(sd_rounded_box(p, Vec2::new(kx, 0.1875), key_half, 0.02));
             }
             d = d.min(sd_rounded_box(
                 p,
-                Vec2::new(0.0, 0.19),
-                Vec2::new(0.255, 0.095),
-                0.025,
+                Vec2::new(0.0, 0.1875),
+                Vec2::new(0.2725, 0.085),
+                0.02,
             ));
             d
         }
@@ -605,8 +606,22 @@ mod tests {
     fn test_keyboard_icon_has_distinct_keys_and_centered_spacebar_at_16_and_18() {
         for &px in &[16usize, 18] {
             let rgba = rasterize_icon_rgba(IconKind::Keyboard, px);
-            // Bottom key row center is ny = +0.19 -> row = ((0.19 + 1.0) / 2.0 * px).floor()
-            let bot_row = (((0.19 + 1.0) * 0.5) * px as f32).floor() as usize;
+
+            // Top key row center is ny = -0.1875
+            let top_row = (((-0.1875 + 1.0) * 0.5) * px as f32).floor() as usize;
+            let top_alphas: Vec<u8> = (0..px).map(|c| alpha_at(&rgba, px, c, top_row)).collect();
+
+            // Center gap between the two inner top keys must stay cleanly open (no bridging)
+            let mid_left = top_alphas[px / 2 - 1];
+            let mid_right = top_alphas[px / 2];
+            assert_eq!(mid_left, mid_right);
+            assert!(
+                mid_left <= 64,
+                "Keyboard top-row center gap must stay open at {px}px, got {mid_left}: {top_alphas:?}"
+            );
+
+            // Bottom key row center is ny = +0.1875
+            let bot_row = (((0.1875 + 1.0) * 0.5) * px as f32).floor() as usize;
             let row_alphas: Vec<u8> = (0..px).map(|c| alpha_at(&rgba, px, c, bot_row)).collect();
 
             // Center of spacebar must be bright
@@ -616,8 +631,8 @@ mod tests {
                 "Keyboard spacebar center should be bright at {px}px, got {center_a}: {row_alphas:?}"
             );
 
-            // Gap column between left key (x=-0.495) and spacebar (x=-0.255) is around nx=-0.33
-            let gap_col = (((-0.33 + 1.0) * 0.5) * px as f32).floor() as usize;
+            // Gap column between left key (x=-0.5625) and spacebar (x=-0.2725) is around nx=-0.375
+            let gap_col = (((-0.375 + 1.0) * 0.5) * px as f32).floor() as usize;
             let left_gap = row_alphas[gap_col];
             let right_gap = row_alphas[px - 1 - gap_col];
             assert_eq!(left_gap, right_gap);
