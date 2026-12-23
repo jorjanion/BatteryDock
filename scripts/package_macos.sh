@@ -67,9 +67,9 @@ cat <<EOF > "$APP_DIR/Contents/Info.plist"
     <key>CFBundleDisplayName</key>
     <string>BatteryDock</string>
     <key>CFBundleVersion</key>
-    <string>1.5.3</string>
+    <string>1.5.4</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.5.3</string>
+    <string>1.5.4</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleIconFile</key>

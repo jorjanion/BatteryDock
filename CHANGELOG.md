@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.5.4] - 2026-12-23
+
+BatteryDock 1.5.4 fixes the keyboard icon top row at 16x16 so it matches the main window, and updates the main window header status color to reflect the full unified battery level scale.
+
+### Fixed
+- **Keyboard Icon Top Row at 16x16 (#12)**: Widened the keyboard frame and inter-key spacing so all four top-row keys stay cleanly separated and symmetric at both 16x16 (taskbar pill) and 18x18 (main window) (reported by @flou666).
+- **Header Status Color Across All Battery Ranges (#12)**: Updated the main window header status indicator to track the full semantic battery level scale (green above 50%, lime between the low threshold and 50%, amber at or below low, red at or below critical) while ignoring charging devices (reported by @flou666).
+
+---
+
 ## [1.5.3] - 2026-12-20
 
 BatteryDock 1.5.3 replaces raw vector primitive icon drawing with a pixel-snapped 6x6 supersampled SDF icon renderer so all peripheral, gear, and refresh icons render sharply and identically across both the taskbar pill and the main window.
