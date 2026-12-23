@@ -271,40 +271,7 @@ impl SettingsWindow {
 
         // Subtitle status badge with painted vector dot
         ui.horizontal(|ui| {
-            let (status_color, status_text) = if devices.is_empty() {
-                (
-                    egui::Color32::from_rgb(148, 163, 184),
-                    lang.no_devices_connected().to_string(),
-                )
-            } else {
-                let mut has_critical = false;
-                let mut has_low = false;
-                for dev in devices {
-                    let (dev_low, dev_crit) = config.get_device_thresholds(&dev.id);
-                    if !dev.is_charging && dev.percentage <= dev_crit {
-                        has_critical = true;
-                        break;
-                    } else if !dev.is_charging && dev.percentage <= dev_low {
-                        has_low = true;
-                    }
-                }
-                if has_critical {
-                    (
-                        egui::Color32::from_rgb(239, 68, 68),
-                        lang.status_needs_charge(devices.len()),
-                    )
-                } else if has_low {
-                    (
-                        egui::Color32::from_rgb(245, 158, 11),
-                        lang.status_needs_charge(devices.len()),
-                    )
-                } else {
-                    (
-                        egui::Color32::from_rgb(34, 197, 94),
-                        lang.status_nominal(devices.len()),
-                    )
-                }
-            };
+            let (status_color, status_text) = Self::compute_header_status(devices, config);
 
             let (dot_rect, _) =
                 ui.allocate_exact_size(egui::Vec2::new(8.0, 8.0), egui::Sense::hover());
@@ -318,6 +285,59 @@ impl SettingsWindow {
         });
 
         should_refresh
+    }
+
+    fn compute_header_status(
+        devices: &[DeviceBattery],
+        config: &AppConfig,
+    ) -> (egui::Color32, String) {
+        let lang = config.language;
+        if devices.is_empty() {
+            return (
+                egui::Color32::from_rgb(148, 163, 184),
+                lang.no_devices_connected().to_string(),
+            );
+        }
+
+        let mut has_critical = false;
+        let mut has_low = false;
+        let mut has_lime = false;
+        for dev in devices {
+            if dev.is_charging {
+                continue;
+            }
+            let (dev_low, dev_crit) = config.get_device_thresholds(&dev.id);
+            if dev.percentage <= dev_crit {
+                has_critical = true;
+                break;
+            } else if dev.percentage <= dev_low {
+                has_low = true;
+            } else if dev.percentage <= 50 {
+                has_lime = true;
+            }
+        }
+
+        if has_critical {
+            (
+                egui::Color32::from_rgb(239, 68, 68),
+                lang.status_needs_charge(devices.len()),
+            )
+        } else if has_low {
+            (
+                egui::Color32::from_rgb(245, 158, 11),
+                lang.status_needs_charge(devices.len()),
+            )
+        } else if has_lime {
+            (
+                egui::Color32::from_rgb(132, 204, 22),
+                lang.status_nominal(devices.len()),
+            )
+        } else {
+            (
+                egui::Color32::from_rgb(34, 197, 94),
+                lang.status_nominal(devices.len()),
+            )
+        }
     }
 
     pub fn render_contents(
@@ -1631,5 +1651,57 @@ mod tests {
         assert_eq!(settings_cfg.custom_pos_y, 0.0);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn make_dev(id: &str, pct: u8, charging: bool) -> DeviceBattery {
+        DeviceBattery::new(
+            id,
+            id,
+            batterydock_core::DeviceType::Keyboard,
+            pct,
+            charging,
+            true,
+            batterydock_core::BatterySource::SonixHfdHid,
+        )
+    }
+
+    #[test]
+    fn test_header_status_color_tracks_all_battery_ranges() {
+        let cfg = AppConfig {
+            low_battery_threshold: 20,
+            critical_battery_threshold: 10,
+            ..AppConfig::default()
+        };
+
+        let (c_empty, _) = SettingsWindow::compute_header_status(&[], &cfg);
+        assert_eq!(c_empty, egui::Color32::from_rgb(148, 163, 184));
+
+        let (c_high, _) = SettingsWindow::compute_header_status(&[make_dev("a", 80, false)], &cfg);
+        assert_eq!(c_high, egui::Color32::from_rgb(34, 197, 94));
+
+        let (c_lime, _) = SettingsWindow::compute_header_status(
+            &[make_dev("a", 80, false), make_dev("b", 45, false)],
+            &cfg,
+        );
+        assert_eq!(c_lime, egui::Color32::from_rgb(132, 204, 22));
+
+        let (c_low, _) = SettingsWindow::compute_header_status(
+            &[make_dev("a", 45, false), make_dev("b", 18, false)],
+            &cfg,
+        );
+        assert_eq!(c_low, egui::Color32::from_rgb(245, 158, 11));
+
+        let (c_crit, _) = SettingsWindow::compute_header_status(
+            &[make_dev("a", 18, false), make_dev("b", 8, false)],
+            &cfg,
+        );
+        assert_eq!(c_crit, egui::Color32::from_rgb(239, 68, 68));
+
+        // Charging device at low percentage should not drag status color down
+        let (c_chg, _) = SettingsWindow::compute_header_status(
+            &[make_dev("a", 80, false), make_dev("b", 5, true)],
+            &cfg,
+        );
+        assert_eq!(c_chg, egui::Color32::from_rgb(34, 197, 94));
     }
 }
