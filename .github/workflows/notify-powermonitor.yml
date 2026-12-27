@@ -8,6 +8,8 @@ on:
       - "crates/batterydock-core/**"
   workflow_dispatch:
 
+permissions: {}
+
 jobs:
   dispatch:
     runs-on: ubuntu-latest
