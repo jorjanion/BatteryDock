@@ -50,6 +50,14 @@ pub(crate) struct Strings {
     pub full_charge_alert_checkbox: &'static str,
     pub toast_full_charge_prefix: &'static str,
     pub toast_full_charge_body: &'static str,
+    pub toast_critical_prefix: &'static str,
+    pub toast_critical_body_template: &'static str,
+    pub toast_low_prefix: &'static str,
+    pub toast_low_body_template: &'static str,
+    pub poll_interval_label: &'static str,
+    pub label_custom_critical_alert: &'static str,
+    pub hidden_devices_label: &'static str,
+    pub show_all_hidden_devices_button: &'static str,
     pub heading_dock_placement: &'static str,
     pub placement_tray_clock: &'static str,
     pub placement_far_right: &'static str,
@@ -384,6 +392,54 @@ impl Language {
 
     pub fn toast_full_charge_body(&self) -> &'static str {
         self.strings().toast_full_charge_body
+    }
+
+    pub fn toast_critical_title(&self, name: &str) -> String {
+        format!("⚠️ {}: {name}", self.strings().toast_critical_prefix)
+    }
+
+    pub fn toast_critical_body(&self, pct: u8, minutes_left: Option<u32>) -> String {
+        let time = minutes_left
+            .map(|mins| format!(" ({})", self.format_time_left(mins, false)))
+            .unwrap_or_default();
+        self.strings()
+            .toast_critical_body_template
+            .replace("{pct}", &pct.to_string())
+            .replace("{time}", &time)
+    }
+
+    pub fn toast_low_title(&self, name: &str) -> String {
+        format!("{}: {name}", self.strings().toast_low_prefix)
+    }
+
+    pub fn toast_low_body(&self, pct: u8, minutes_left: Option<u32>) -> String {
+        let time = minutes_left
+            .map(|mins| format!(" ({})", self.format_time_left(mins, false)))
+            .unwrap_or_default();
+        self.strings()
+            .toast_low_body_template
+            .replace("{pct}", &pct.to_string())
+            .replace("{time}", &time)
+    }
+
+    #[allow(dead_code)]
+    pub fn poll_interval_label(&self) -> &'static str {
+        self.strings().poll_interval_label
+    }
+
+    #[allow(dead_code)]
+    pub fn label_custom_critical_alert(&self) -> &'static str {
+        self.strings().label_custom_critical_alert
+    }
+
+    #[allow(dead_code)]
+    pub fn hidden_devices_label(&self) -> &'static str {
+        self.strings().hidden_devices_label
+    }
+
+    #[allow(dead_code)]
+    pub fn show_all_hidden_devices_button(&self) -> &'static str {
+        self.strings().show_all_hidden_devices_button
     }
 
     pub fn heading_dock_placement(&self) -> &'static str {

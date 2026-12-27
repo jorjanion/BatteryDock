@@ -5,6 +5,30 @@ use batterydock_core::DeviceBattery;
 use crate::config::AppConfig;
 use std::collections::{HashMap, HashSet};
 
+fn format_critical_alert(
+    lang: crate::i18n::Language,
+    display_name: &str,
+    pct: u8,
+    estimated_minutes_left: Option<u32>,
+) -> (String, String) {
+    (
+        lang.toast_critical_title(display_name),
+        lang.toast_critical_body(pct, estimated_minutes_left),
+    )
+}
+
+fn format_low_alert(
+    lang: crate::i18n::Language,
+    display_name: &str,
+    pct: u8,
+    estimated_minutes_left: Option<u32>,
+) -> (String, String) {
+    (
+        lang.toast_low_title(display_name),
+        lang.toast_low_body(pct, estimated_minutes_left),
+    )
+}
+
 pub struct NotificationManager {
     /// Tracks the last alerted percentage level per device id to prevent repeated alerts
     last_alerted_level: HashMap<String, u8>,
@@ -85,24 +109,14 @@ impl NotificationManager {
                 pct <= low_threshold && last_level.is_none_or(|l| l > low_threshold);
 
             let display_name = config.get_device_display_name(&device.id, &device.name);
-            let time_info = if let Some(mins) = device.estimated_minutes_left {
-                let h = mins / 60;
-                let m = mins % 60;
-                if h > 0 {
-                    format!(" (~{}h {}m left)", h, m)
-                } else {
-                    format!(" (~{}m left)", m)
-                }
-            } else {
-                String::new()
-            };
 
             if should_alert_critical {
                 self.last_alerted_level.insert(device.id.clone(), pct);
-                let title = format!("⚠️ Critical Battery: {}", display_name);
-                let message = format!(
-                    "Battery is at {}{}! Connect the charger immediately.",
-                    pct, time_info
+                let (title, message) = format_critical_alert(
+                    config.language,
+                    display_name,
+                    pct,
+                    device.estimated_minutes_left,
                 );
 
                 if config.visual_alert_enabled {
@@ -113,10 +127,11 @@ impl NotificationManager {
                 }
             } else if should_alert_low {
                 self.last_alerted_level.insert(device.id.clone(), pct);
-                let title = format!("Low Battery: {}", display_name);
-                let message = format!(
-                    "Battery has dropped to {}{}. Time to charge soon.",
-                    pct, time_info
+                let (title, message) = format_low_alert(
+                    config.language,
+                    display_name,
+                    pct,
+                    device.estimated_minutes_left,
                 );
 
                 if config.visual_alert_enabled {
@@ -286,5 +301,46 @@ mod tests {
         mgr.check_and_notify(&[dev_unplugged], &config);
         assert!(!mgr.was_charging_below_full.contains("dev_chg"));
         assert!(!mgr.alerted_full_charge.contains("dev_chg"));
+    }
+
+    #[test]
+    fn test_localized_low_and_critical_alert_formatting_includes_percent() {
+        use crate::i18n::Language;
+
+        let (en_crit_title, en_crit_body) =
+            format_critical_alert(Language::English, "Headset", 8, Some(75));
+        assert_eq!(en_crit_title, "⚠️ Critical Battery: Headset");
+        assert!(en_crit_body.contains("8%"), "body was: {en_crit_body}");
+        assert!(en_crit_body.contains("~1h 15m remaining"), "body was: {en_crit_body}");
+
+        let (en_low_title, en_low_body) = format_low_alert(Language::English, "Mouse", 19, None);
+        assert_eq!(en_low_title, "Low Battery: Mouse");
+        assert!(en_low_body.contains("19%"), "body was: {en_low_body}");
+        assert!(!en_low_body.contains("{time}"), "body was: {en_low_body}");
+
+        let (es_crit_title, es_crit_body) =
+            format_critical_alert(Language::Spanish, "Auriculares", 8, Some(45));
+        assert_eq!(es_crit_title, "⚠️ Batería crítica: Auriculares");
+        assert!(es_crit_body.contains("8%"), "body was: {es_crit_body}");
+        assert!(es_crit_body.contains("~45m restantes"), "body was: {es_crit_body}");
+
+        let (es_low_title, es_low_body) = format_low_alert(Language::Spanish, "Ratón", 19, None);
+        assert_eq!(es_low_title, "Batería baja: Ratón");
+        assert!(es_low_body.contains("19%"), "body was: {es_low_body}");
+
+        for &lang in Language::ALL {
+            let (ct, cb) = format_critical_alert(lang, "Dev", 7, Some(30));
+            let (lt, lb) = format_low_alert(lang, "Dev", 18, None);
+            assert!(ct.contains("⚠️"), "critical title missing warning marker for {lang:?}: {ct}");
+            assert!(!lt.is_empty());
+            assert!(cb.contains('%') && cb.contains('7'), "critical body missing %/value for {lang:?}: {cb}");
+            assert!(lb.contains('%') && lb.contains("18"), "low body missing %/value for {lang:?}: {lb}");
+            assert!(!cb.contains("{pct}") && !cb.contains("{time}"), "unreplaced placeholder for {lang:?}: {cb}");
+            assert!(!lb.contains("{pct}") && !lb.contains("{time}"), "unreplaced placeholder for {lang:?}: {lb}");
+            assert!(!lang.poll_interval_label().is_empty());
+            assert!(!lang.label_custom_critical_alert().is_empty());
+            assert!(!lang.hidden_devices_label().is_empty());
+            assert!(!lang.show_all_hidden_devices_button().is_empty());
+        }
     }
 }
