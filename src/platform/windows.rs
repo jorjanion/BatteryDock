@@ -262,7 +262,7 @@ unsafe extern "system" fn enum_settings_window_proc(hwnd: HWND, lparam: LPARAM) 
     BOOL(1)
 }
 
-fn find_own_settings_window() -> Option<HWND> {
+pub fn find_own_settings_window() -> Option<HWND> {
     let current_exe = std::env::current_exe().ok()?;
     let target_title: Vec<u16> = "BatteryDock".encode_utf16().collect();
     let mut ctx = WindowSearchContext {

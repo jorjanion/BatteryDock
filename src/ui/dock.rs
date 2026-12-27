@@ -45,6 +45,24 @@ impl DockOverlay {
         }
     }
 
+    fn format_device_tooltip(dev: &DeviceBattery, config: &AppConfig) -> String {
+        let lang = config.language;
+        let name = config.get_device_display_name(&dev.id, &dev.name);
+        let status = if dev.is_charging {
+            lang.status_charging()
+        } else if dev.is_asleep {
+            lang.status_asleep()
+        } else {
+            lang.status_active()
+        };
+        let mut tooltip = format!("{name}\n{}% ({status})", dev.percentage);
+        if let Some(mins) = dev.estimated_minutes_left {
+            tooltip.push('\n');
+            tooltip.push_str(&lang.format_time_left(mins, dev.is_charging));
+        }
+        tooltip
+    }
+
     /// Computes the exact logical width of the dock pill matching `render()` pixel-for-pixel.
     pub fn required_width(devices: &[DeviceBattery], config: &AppConfig) -> f32 {
         Self::required_width_with_pct(devices, config, config.show_percentage_text)
@@ -463,7 +481,7 @@ impl DockOverlay {
                                 ui.add_space(1.0 + 6.0);
                             }
 
-                            ui.horizontal(|ui| {
+                            let item_resp = ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 0.0;
 
                                 // Device Icon
@@ -573,6 +591,8 @@ impl DockOverlay {
                                     );
                                 }
                             });
+                            let tooltip = Self::format_device_tooltip(dev, config);
+                            item_resp.response.on_hover_text(tooltip);
                         }
                     }
 
@@ -1154,5 +1174,41 @@ mod tests {
                 );
             },
         );
+    }
+
+    #[test]
+    fn test_format_device_tooltip_includes_name_percentage_status_and_eta() {
+        let mut cfg = AppConfig {
+            language: Language::English,
+            ..Default::default()
+        };
+        let mut dev = sample_dev(64, false);
+        dev.estimated_minutes_left = Some(135);
+
+        let tip = DockOverlay::format_device_tooltip(&dev, &cfg);
+        assert!(tip.contains("Sample Device"));
+        assert!(tip.contains("64%"));
+        assert!(tip.contains(Language::English.status_active()));
+        assert!(tip.contains(&Language::English.format_time_left(135, false)));
+
+        cfg.device_configs.insert(
+            dev.id.clone(),
+            crate::config::DeviceAlertConfig {
+                custom_name: Some("My Headset".to_string()),
+                ..Default::default()
+            },
+        );
+        dev.is_charging = true;
+        dev.estimated_minutes_left = Some(40);
+        let tip_chg = DockOverlay::format_device_tooltip(&dev, &cfg);
+        assert!(tip_chg.contains("My Headset"));
+        assert!(tip_chg.contains(Language::English.status_charging()));
+        assert!(tip_chg.contains(&Language::English.format_time_left(40, true)));
+
+        dev.is_charging = false;
+        dev.is_asleep = true;
+        dev.estimated_minutes_left = None;
+        let tip_asleep = DockOverlay::format_device_tooltip(&dev, &cfg);
+        assert!(tip_asleep.contains(Language::English.status_asleep()));
     }
 }

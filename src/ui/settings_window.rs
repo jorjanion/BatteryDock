@@ -9,26 +9,163 @@ pub enum SettingsTab {
     Settings,
 }
 
+const SAVE_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(400);
+
+#[derive(Debug, Default)]
+struct SaveScheduler {
+    immediate: bool,
+    pending_since: Option<std::time::Instant>,
+}
+
+impl SaveScheduler {
+    fn request_immediate(&mut self) {
+        self.immediate = true;
+    }
+
+    fn request_debounced(&mut self, now: std::time::Instant) {
+        self.pending_since = Some(now);
+    }
+
+    fn has_unsaved_changes(&self) -> bool {
+        self.immediate || self.pending_since.is_some()
+    }
+
+    fn should_save_now(&self, now: std::time::Instant) -> bool {
+        if self.immediate {
+            return true;
+        }
+        self.pending_since
+            .is_some_and(|t| now.saturating_duration_since(t) >= SAVE_DEBOUNCE)
+    }
+
+    fn mark_saved(&mut self) {
+        self.immediate = false;
+        self.pending_since = None;
+    }
+
+    fn flush_if_due(&mut self, config: &AppConfig, now: std::time::Instant) {
+        if self.should_save_now(now) {
+            config.save();
+            self.mark_saved();
+        }
+    }
+
+    fn flush_all(&mut self, config: &AppConfig) {
+        if self.has_unsaved_changes() {
+            config.save();
+            self.mark_saved();
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct SettingsPalette {
+    is_light: bool,
+    bg: egui::Color32,
+    card_bg: egui::Color32,
+    card_border: egui::Color32,
+    divider: egui::Color32,
+    text_primary: egui::Color32,
+    text_muted: egui::Color32,
+    icon_fg: egui::Color32,
+    icon_muted: egui::Color32,
+    btn_bg: egui::Color32,
+    btn_hover_bg: egui::Color32,
+    reorder_bg: egui::Color32,
+    reorder_hover_bg: egui::Color32,
+    reorder_disabled_fg: egui::Color32,
+    chart_bg: egui::Color32,
+    chart_border: egui::Color32,
+    chart_midline: egui::Color32,
+    hotkey_btn_bg: egui::Color32,
+    charging_text: egui::Color32,
+    asleep_text: egui::Color32,
+    active_text: egui::Color32,
+    ok_text: egui::Color32,
+    err_text: egui::Color32,
+}
+
+impl SettingsPalette {
+    fn from_light(is_light: bool) -> Self {
+        if is_light {
+            Self {
+                is_light: true,
+                bg: egui::Color32::from_rgb(243, 244, 248),
+                card_bg: egui::Color32::from_rgb(255, 255, 255),
+                card_border: egui::Color32::from_black_alpha(26),
+                divider: egui::Color32::from_black_alpha(20),
+                text_primary: egui::Color32::from_rgb(17, 24, 39),
+                text_muted: egui::Color32::from_rgb(100, 116, 139),
+                icon_fg: egui::Color32::from_rgb(31, 41, 55),
+                icon_muted: egui::Color32::from_black_alpha(120),
+                btn_bg: egui::Color32::from_black_alpha(14),
+                btn_hover_bg: egui::Color32::from_black_alpha(26),
+                reorder_bg: egui::Color32::from_black_alpha(10),
+                reorder_hover_bg: egui::Color32::from_black_alpha(24),
+                reorder_disabled_fg: egui::Color32::from_black_alpha(45),
+                chart_bg: egui::Color32::from_rgb(248, 250, 252),
+                chart_border: egui::Color32::from_black_alpha(20),
+                chart_midline: egui::Color32::from_black_alpha(18),
+                hotkey_btn_bg: egui::Color32::from_rgb(226, 232, 240),
+                charging_text: egui::Color32::from_rgb(2, 132, 199),
+                asleep_text: egui::Color32::from_rgb(126, 34, 206),
+                active_text: egui::Color32::from_rgb(22, 163, 74),
+                ok_text: egui::Color32::from_rgb(22, 163, 74),
+                err_text: egui::Color32::from_rgb(220, 38, 38),
+            }
+        } else {
+            Self {
+                is_light: false,
+                bg: egui::Color32::from_rgb(18, 20, 24),
+                card_bg: egui::Color32::from_rgb(26, 28, 34),
+                card_border: egui::Color32::from_white_alpha(22),
+                divider: egui::Color32::from_white_alpha(18),
+                text_primary: egui::Color32::from_white_alpha(230),
+                text_muted: egui::Color32::from_white_alpha(140),
+                icon_fg: egui::Color32::from_white_alpha(215),
+                icon_muted: egui::Color32::from_white_alpha(120),
+                btn_bg: egui::Color32::from_white_alpha(14),
+                btn_hover_bg: egui::Color32::from_white_alpha(26),
+                reorder_bg: egui::Color32::from_white_alpha(10),
+                reorder_hover_bg: egui::Color32::from_white_alpha(28),
+                reorder_disabled_fg: egui::Color32::from_white_alpha(45),
+                chart_bg: egui::Color32::from_rgb(18, 20, 25),
+                chart_border: egui::Color32::from_white_alpha(15),
+                chart_midline: egui::Color32::from_white_alpha(12),
+                hotkey_btn_bg: egui::Color32::from_rgb(38, 42, 52),
+                charging_text: egui::Color32::from_rgb(56, 189, 248),
+                asleep_text: egui::Color32::from_rgb(192, 132, 252),
+                active_text: egui::Color32::from_rgb(74, 222, 128),
+                ok_text: egui::Color32::from_rgb(34, 197, 94),
+                err_text: egui::Color32::from_rgb(239, 68, 68),
+            }
+        }
+    }
+}
+
 pub struct SettingsWindow;
 
 impl SettingsWindow {
     fn paint_header_icon_button(
         ui: &mut egui::Ui,
         active: bool,
+        palette: SettingsPalette,
         paint_fn: impl FnOnce(&egui::Painter, egui::Rect, egui::Color32),
     ) -> egui::Response {
         let (rect, resp) = ui.allocate_exact_size(egui::Vec2::new(28.0, 28.0), egui::Sense::click());
         let bg = if active {
             egui::Color32::from_rgb(37, 99, 235)
         } else if resp.hovered() {
-            egui::Color32::from_white_alpha(26)
+            palette.btn_hover_bg
         } else {
-            egui::Color32::from_white_alpha(14)
+            palette.btn_bg
         };
-        let fg = if active || resp.hovered() {
+        let fg = if active {
             egui::Color32::WHITE
+        } else if resp.hovered() {
+            palette.text_primary
         } else {
-            egui::Color32::from_white_alpha(210)
+            palette.icon_fg
         };
         ui.painter()
             .rect_filled(rect, egui::CornerRadius::same(7), bg);
@@ -37,7 +174,12 @@ impl SettingsWindow {
         resp
     }
 
-    fn paint_reorder_button(ui: &mut egui::Ui, up: bool, enabled: bool) -> egui::Response {
+    fn paint_reorder_button(
+        ui: &mut egui::Ui,
+        up: bool,
+        enabled: bool,
+        palette: SettingsPalette,
+    ) -> egui::Response {
         let sense = if enabled {
             egui::Sense::click()
         } else {
@@ -45,16 +187,16 @@ impl SettingsWindow {
         };
         let (rect, resp) = ui.allocate_exact_size(egui::Vec2::new(20.0, 20.0), sense);
         let bg = if enabled && resp.hovered() {
-            egui::Color32::from_white_alpha(28)
+            palette.reorder_hover_bg
         } else {
-            egui::Color32::from_white_alpha(10)
+            palette.reorder_bg
         };
         let fg = if !enabled {
-            egui::Color32::from_white_alpha(45)
+            palette.reorder_disabled_fg
         } else if resp.hovered() {
-            egui::Color32::WHITE
+            palette.text_primary
         } else {
-            egui::Color32::from_white_alpha(180)
+            palette.icon_fg
         };
         ui.painter()
             .rect_filled(rect, egui::CornerRadius::same(5), bg);
@@ -77,6 +219,7 @@ impl SettingsWindow {
         resp
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn paint_battery_sparkline(
         ui: &mut egui::Ui,
         points: &[batterydock_core::BatteryPoint],
@@ -85,15 +228,18 @@ impl SettingsWindow {
         low_thresh: u8,
         crit_thresh: u8,
         lang: crate::i18n::Language,
+        palette: SettingsPalette,
     ) {
         let accent = crate::ui::icons::DevicePainter::battery_level_color(
             current_pct,
             is_charging,
             low_thresh,
             crit_thresh,
-            false,
+            palette.is_light,
         );
-        let fill_col = egui::Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 30);
+        let fill_alpha = if palette.is_light { 38 } else { 30 };
+        let fill_col =
+            egui::Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), fill_alpha);
 
         ui.horizontal(|ui| {
             ui.label(
@@ -130,15 +276,11 @@ impl SettingsWindow {
             ui.allocate_exact_size(egui::Vec2::new(chart_w, chart_h), egui::Sense::hover());
 
         let painter = ui.painter();
-        painter.rect_filled(
-            rect,
-            egui::CornerRadius::same(6),
-            egui::Color32::from_rgb(18, 20, 25),
-        );
+        painter.rect_filled(rect, egui::CornerRadius::same(6), palette.chart_bg);
         painter.rect_stroke(
             rect,
             egui::CornerRadius::same(6),
-            egui::Stroke::new(1.0_f32, egui::Color32::from_white_alpha(15)),
+            egui::Stroke::new(1.0_f32, palette.chart_border),
             egui::StrokeKind::Inside,
         );
 
@@ -149,14 +291,14 @@ impl SettingsWindow {
             return;
         }
 
-        // Subtle 50% dashed/faint midline
+        // Subtle 50% faint midline
         let mid_y = inner.center().y;
         painter.line_segment(
             [
                 egui::Pos2::new(inner.min.x, mid_y),
                 egui::Pos2::new(inner.max.x, mid_y),
             ],
-            egui::Stroke::new(1.0_f32, egui::Color32::from_white_alpha(12)),
+            egui::Stroke::new(1.0_f32, palette.chart_midline),
         );
 
         let pct_to_y = |pct: u8| -> f32 {
@@ -226,6 +368,7 @@ impl SettingsWindow {
     ) -> bool {
         let mut should_refresh = false;
         let lang = config.language;
+        let palette = SettingsPalette::from_light(config.is_effective_light_theme());
 
         // Sleek Windows 11 Fluent Header
         ui.horizontal(|ui| {
@@ -233,7 +376,7 @@ impl SettingsWindow {
             ui.add_space(4.0);
             let ver_label = egui::RichText::new(concat!("v", env!("CARGO_PKG_VERSION")))
                 .size(11.0)
-                .color(egui::Color32::from_white_alpha(140));
+                .color(palette.text_muted);
             ui.label(ver_label);
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -243,9 +386,14 @@ impl SettingsWindow {
                 } else {
                     lang.context_menu_settings()
                 };
-                if Self::paint_header_icon_button(ui, settings_active, |painter, rect, color| {
-                    crate::ui::icons::DevicePainter::paint_settings_gear(painter, rect, color);
-                })
+                if Self::paint_header_icon_button(
+                    ui,
+                    settings_active,
+                    palette,
+                    |painter, rect, color| {
+                        crate::ui::icons::DevicePainter::paint_settings_gear(painter, rect, color);
+                    },
+                )
                 .on_hover_text(settings_tip)
                 .clicked()
                 {
@@ -258,7 +406,7 @@ impl SettingsWindow {
 
                 ui.add_space(4.0);
 
-                if Self::paint_header_icon_button(ui, false, |painter, rect, color| {
+                if Self::paint_header_icon_button(ui, false, palette, |painter, rect, color| {
                     crate::ui::icons::DevicePainter::paint_refresh_icon(painter, rect, color);
                 })
                 .on_hover_text(lang.refresh_now_button())
@@ -271,7 +419,29 @@ impl SettingsWindow {
 
         // Subtitle status badge with painted vector dot
         ui.horizontal(|ui| {
-            let (status_color, status_text) = Self::compute_header_status(devices, config);
+            let (raw_status_color, status_text) = Self::compute_header_status(devices, config);
+            let status_color = if palette.is_light {
+                match raw_status_color {
+                    c if c == egui::Color32::from_rgb(148, 163, 184) => {
+                        egui::Color32::from_rgb(100, 116, 139)
+                    }
+                    c if c == egui::Color32::from_rgb(34, 197, 94) => {
+                        egui::Color32::from_rgb(22, 163, 74)
+                    }
+                    c if c == egui::Color32::from_rgb(132, 204, 22) => {
+                        egui::Color32::from_rgb(101, 163, 13)
+                    }
+                    c if c == egui::Color32::from_rgb(245, 158, 11) => {
+                        egui::Color32::from_rgb(217, 119, 6)
+                    }
+                    c if c == egui::Color32::from_rgb(239, 68, 68) => {
+                        egui::Color32::from_rgb(220, 38, 38)
+                    }
+                    c => c,
+                }
+            } else {
+                raw_status_color
+            };
 
             let (dot_rect, _) =
                 ui.allocate_exact_size(egui::Vec2::new(8.0, 8.0), egui::Sense::hover());
@@ -340,22 +510,22 @@ impl SettingsWindow {
         }
     }
 
-    pub fn render_contents(
+    fn render_contents(
         ui: &mut egui::Ui,
         active_tab: &mut SettingsTab,
         config: &mut AppConfig,
         devices: &[DeviceBattery],
         history: &batterydock_core::BatteryHistoryStore,
+        save_sched: &mut SaveScheduler,
     ) {
         let lang = config.language;
+        let palette = SettingsPalette::from_light(config.is_effective_light_theme());
+        let now = std::time::Instant::now();
 
         let card_frame = egui::Frame::NONE
-            .fill(egui::Color32::from_rgb(26, 28, 34))
+            .fill(palette.card_bg)
             .corner_radius(10.0)
-            .stroke(egui::Stroke::new(
-                1.0_f32,
-                egui::Color32::from_white_alpha(22),
-            ))
+            .stroke(egui::Stroke::new(1.0_f32, palette.card_border))
             .inner_margin(egui::Margin::same(12));
 
         // Tab Content
@@ -363,7 +533,7 @@ impl SettingsWindow {
             SettingsTab::Devices => {
                 if devices.is_empty() {
                     card_frame.show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
+                        ui.set_min_width(ui.available_width());
                         ui.vertical_centered(|ui| {
                             ui.add_space(16.0);
                             let (icon_rect, _) = ui.allocate_exact_size(
@@ -374,7 +544,7 @@ impl SettingsWindow {
                                 ui.painter(),
                                 icon_rect,
                                 batterydock_core::DeviceType::Unknown,
-                                egui::Color32::from_white_alpha(120),
+                                palette.icon_muted,
                             );
                             ui.add_space(8.0);
                             ui.label(
@@ -399,235 +569,327 @@ impl SettingsWindow {
                     let total_devs = sorted_devices.len();
                     let mut pending_move: Option<(String, isize)> = None;
 
-                    let mut cfg_changed = false;
                     for (idx, dev) in sorted_devices.iter().enumerate() {
                         ui.push_id(&dev.id, |ui| {
-                        card_frame.show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
-                            ui.horizontal(|ui| {
-                                let (icon_rect, _) = ui.allocate_exact_size(
-                                    egui::Vec2::new(18.0, 18.0),
-                                    egui::Sense::hover(),
+                            card_frame.show(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    let (icon_rect, _) = ui.allocate_exact_size(
+                                        egui::Vec2::new(18.0, 18.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    crate::ui::icons::DevicePainter::paint_device_icon(
+                                        ui.painter(),
+                                        icon_rect,
+                                        dev.device_type,
+                                        palette.icon_fg,
+                                    );
+                                    ui.add_space(6.0);
+
+                                    let display_name =
+                                        config.get_device_display_name(&dev.id, &dev.name);
+                                    ui.vertical(|ui| {
+                                        ui.label(
+                                            egui::RichText::new(display_name)
+                                                .size(13.5)
+                                                .strong(),
+                                        );
+                                        ui.label(
+                                            egui::RichText::new(dev.source.display_name())
+                                                .size(11.0)
+                                                .weak(),
+                                        );
+                                    });
+
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if total_devs > 1 {
+                                                let can_down = idx + 1 < total_devs;
+                                                let down_resp = Self::paint_reorder_button(
+                                                    ui,
+                                                    false,
+                                                    can_down,
+                                                    palette,
+                                                )
+                                                .on_hover_text(lang.move_device_down_tooltip());
+                                                if can_down && down_resp.clicked() {
+                                                    pending_move = Some((dev.id.clone(), 1));
+                                                }
+
+                                                let can_up = idx > 0;
+                                                let up_resp = Self::paint_reorder_button(
+                                                    ui,
+                                                    true,
+                                                    can_up,
+                                                    palette,
+                                                )
+                                                .on_hover_text(lang.move_device_up_tooltip());
+                                                if can_up && up_resp.clicked() {
+                                                    pending_move = Some((dev.id.clone(), -1));
+                                                }
+                                                ui.add_space(4.0);
+                                            }
+
+                                            let (dev_low, dev_crit) =
+                                                config.get_device_thresholds(&dev.id);
+                                            let color =
+                                                crate::ui::icons::DevicePainter::battery_level_color(
+                                                    dev.percentage,
+                                                    dev.is_charging,
+                                                    dev_low,
+                                                    dev_crit,
+                                                    palette.is_light,
+                                                );
+
+                                            let label = if dev.is_charging {
+                                                format!(
+                                                    "{}%{}",
+                                                    dev.percentage,
+                                                    lang.charging_suffix()
+                                                )
+                                            } else {
+                                                format!("{}%", dev.percentage)
+                                            };
+                                            ui.label(
+                                                egui::RichText::new(label)
+                                                    .color(color)
+                                                    .strong()
+                                                    .size(14.0),
+                                            );
+
+                                            if dev.is_charging {
+                                                let (bolt_rect, _) = ui.allocate_exact_size(
+                                                    egui::Vec2::new(11.0, 14.0),
+                                                    egui::Sense::hover(),
+                                                );
+                                                crate::ui::icons::DevicePainter::paint_charging_icon(
+                                                    ui.painter(),
+                                                    bolt_rect,
+                                                    1.0,
+                                                );
+                                            }
+                                        },
+                                    );
+                                });
+
+                                ui.add_space(6.0);
+                                ui.separator();
+                                ui.add_space(4.0);
+
+                                // Status and Autonomy Telemetry
+                                ui.horizontal(|ui| {
+                                    let (st_txt, st_col) = if dev.is_charging {
+                                        (lang.status_charging(), palette.charging_text)
+                                    } else if dev.is_asleep {
+                                        (lang.status_asleep(), palette.asleep_text)
+                                    } else {
+                                        (lang.status_active(), palette.active_text)
+                                    };
+
+                                    ui.label(
+                                        egui::RichText::new(st_txt)
+                                            .color(st_col)
+                                            .strong()
+                                            .size(11.5),
+                                    );
+
+                                    if let Some(mins) = dev.estimated_minutes_left {
+                                        let time_str = lang.format_time_left(mins, dev.is_charging);
+                                        ui.label(
+                                            egui::RichText::new(format!("• {time_str}"))
+                                                .size(11.5)
+                                                .weak(),
+                                        );
+                                    }
+                                });
+
+                                ui.add_space(6.0);
+                                let (dev_low, dev_crit) = config.get_device_thresholds(&dev.id);
+                                Self::paint_battery_sparkline(
+                                    ui,
+                                    history.points_for(&dev.id),
+                                    dev.percentage,
+                                    dev.is_charging,
+                                    dev_low,
+                                    dev_crit,
+                                    lang,
+                                    palette,
                                 );
-                                crate::ui::icons::DevicePainter::paint_device_icon(
-                                    ui.painter(),
-                                    icon_rect,
-                                    dev.device_type,
-                                    egui::Color32::from_white_alpha(225),
-                                );
+
                                 ui.add_space(6.0);
 
-                                let display_name = config.get_device_display_name(&dev.id, &dev.name);
-                                ui.vertical(|ui| {
-                                    ui.label(
-                                        egui::RichText::new(display_name)
-                                            .size(13.5)
-                                            .strong(),
-                                    );
-                                    ui.label(
-                                        egui::RichText::new(dev.source.display_name())
-                                            .size(11.0)
-                                            .weak(),
-                                    );
-                                });
-
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        if total_devs > 1 {
-                                            let can_down = idx + 1 < total_devs;
-                                            let down_resp =
-                                                Self::paint_reorder_button(ui, false, can_down)
-                                                    .on_hover_text(lang.move_device_down_tooltip());
-                                            if can_down && down_resp.clicked() {
-                                                pending_move = Some((dev.id.clone(), 1));
+                                // Collapsible Per-Device Customization
+                                let dev_cfg =
+                                    config.device_configs.entry(dev.id.clone()).or_default();
+                                egui::CollapsingHeader::new(lang.heading_per_device_settings())
+                                    .id_salt(("per_device_settings", &dev.id))
+                                    .show(ui, |ui| {
+                                        ui.add_space(2.0);
+                                        // Nickname edit (debounced save, immediate on blur)
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                egui::RichText::new(lang.nickname_label())
+                                                    .size(11.5),
+                                            );
+                                            let mut name_buf =
+                                                dev_cfg.custom_name.clone().unwrap_or_default();
+                                            let name_resp =
+                                                ui.text_edit_singleline(&mut name_buf);
+                                            if name_resp.changed() {
+                                                dev_cfg.custom_name = if name_buf.trim().is_empty()
+                                                {
+                                                    None
+                                                } else {
+                                                    Some(name_buf)
+                                                };
+                                                save_sched.request_debounced(now);
                                             }
-
-                                            let can_up = idx > 0;
-                                            let up_resp =
-                                                Self::paint_reorder_button(ui, true, can_up)
-                                                    .on_hover_text(lang.move_device_up_tooltip());
-                                            if can_up && up_resp.clicked() {
-                                                pending_move = Some((dev.id.clone(), -1));
+                                            if name_resp.lost_focus()
+                                                && save_sched.has_unsaved_changes()
+                                            {
+                                                save_sched.request_immediate();
                                             }
-                                            ui.add_space(4.0);
-                                        }
+                                        });
 
-                                        let (dev_low, dev_crit) = config.get_device_thresholds(&dev.id);
-                                        let color =
-                                            crate::ui::icons::DevicePainter::battery_level_color(
-                                                dev.percentage,
-                                                dev.is_charging,
-                                                dev_low,
-                                                dev_crit,
-                                                false,
-                                            );
+                                        // Custom low alert threshold slider
+                                        ui.horizontal(|ui| {
+                                            let mut use_custom = dev_cfg.low_threshold.is_some();
+                                            if ui
+                                                .checkbox(
+                                                    &mut use_custom,
+                                                    lang.label_custom_low_alert(),
+                                                )
+                                                .changed()
+                                            {
+                                                if use_custom {
+                                                    dev_cfg.low_threshold =
+                                                        Some(config.low_battery_threshold);
+                                                } else {
+                                                    dev_cfg.low_threshold = None;
+                                                }
+                                                if let Some(ref mut c) = dev_cfg.critical_threshold
+                                                {
+                                                    let eff_low = dev_cfg
+                                                        .low_threshold
+                                                        .unwrap_or(config.low_battery_threshold);
+                                                    *c = (*c).min(eff_low);
+                                                }
+                                                save_sched.request_immediate();
+                                            }
+                                            if let Some(ref mut low_thresh) = dev_cfg.low_threshold
+                                            {
+                                                let slider_resp = ui.add(
+                                                    egui::Slider::new(low_thresh, 5..=50)
+                                                        .suffix("%"),
+                                                );
+                                                if slider_resp.changed() {
+                                                    if let Some(ref mut c) =
+                                                        dev_cfg.critical_threshold
+                                                    {
+                                                        *c = (*c).min(*low_thresh);
+                                                    }
+                                                    save_sched.request_debounced(now);
+                                                }
+                                                if slider_resp.drag_stopped()
+                                                    || slider_resp.lost_focus()
+                                                    || slider_resp.clicked()
+                                                {
+                                                    save_sched.request_immediate();
+                                                }
+                                            }
+                                        });
 
-                                        let label = if dev.is_charging {
-                                            format!("{}%{}", dev.percentage, lang.charging_suffix())
-                                        } else {
-                                            format!("{}%", dev.percentage)
-                                        };
-                                        ui.label(
-                                            egui::RichText::new(label)
-                                                .color(color)
-                                                .strong()
-                                                .size(14.0),
-                                        );
+                                        // Custom critical alert threshold slider (clamped <= low)
+                                        let effective_low = dev_cfg
+                                            .low_threshold
+                                            .unwrap_or(config.low_battery_threshold);
+                                        ui.horizontal(|ui| {
+                                            let mut use_custom_crit =
+                                                dev_cfg.critical_threshold.is_some();
+                                            if ui
+                                                .checkbox(
+                                                    &mut use_custom_crit,
+                                                    lang.critical_battery_warning(),
+                                                )
+                                                .changed()
+                                            {
+                                                if use_custom_crit {
+                                                    dev_cfg.critical_threshold = Some(
+                                                        config
+                                                            .critical_battery_threshold
+                                                            .min(effective_low),
+                                                    );
+                                                } else {
+                                                    dev_cfg.critical_threshold = None;
+                                                }
+                                                save_sched.request_immediate();
+                                            }
+                                            if let Some(ref mut crit_thresh) =
+                                                dev_cfg.critical_threshold
+                                            {
+                                                let max_crit = effective_low.max(1);
+                                                let slider_resp = ui.add(
+                                                    egui::Slider::new(crit_thresh, 1..=max_crit)
+                                                        .suffix("%"),
+                                                );
+                                                if slider_resp.changed() {
+                                                    *crit_thresh =
+                                                        (*crit_thresh).min(effective_low);
+                                                    save_sched.request_debounced(now);
+                                                }
+                                                if slider_resp.drag_stopped()
+                                                    || slider_resp.lost_focus()
+                                                    || slider_resp.clicked()
+                                                {
+                                                    save_sched.request_immediate();
+                                                }
+                                            }
+                                        });
 
-                                        if dev.is_charging {
-                                            let (bolt_rect, _) = ui.allocate_exact_size(
-                                                egui::Vec2::new(11.0, 14.0),
-                                                egui::Sense::hover(),
-                                            );
-                                            crate::ui::icons::DevicePainter::paint_charging_icon(
-                                                ui.painter(),
-                                                bolt_rect,
-                                                1.0,
-                                            );
-                                        }
-                                    },
-                                );
+                                        // Mute & Hide toggles
+                                        ui.horizontal(|ui| {
+                                            if ui
+                                                .checkbox(
+                                                    &mut dev_cfg.mute_alerts,
+                                                    lang.label_mute_alerts(),
+                                                )
+                                                .changed()
+                                            {
+                                                save_sched.request_immediate();
+                                            }
+                                            if ui
+                                                .checkbox(
+                                                    &mut dev_cfg.hidden,
+                                                    lang.label_hide_from_dock(),
+                                                )
+                                                .changed()
+                                            {
+                                                save_sched.request_immediate();
+                                            }
+                                        });
+                                    });
                             });
-
-                            ui.add_space(6.0);
-                            ui.separator();
                             ui.add_space(4.0);
-
-                            // Status and Autonomy Telemetry
-                            ui.horizontal(|ui| {
-                                let (st_txt, st_col) = if dev.is_charging {
-                                    (
-                                        lang.status_charging(),
-                                        egui::Color32::from_rgb(56, 189, 248),
-                                    )
-                                } else if dev.is_asleep {
-                                    (
-                                        lang.status_asleep(),
-                                        egui::Color32::from_rgb(192, 132, 252),
-                                    )
-                                } else {
-                                    (
-                                        lang.status_active(),
-                                        egui::Color32::from_rgb(74, 222, 128),
-                                    )
-                                };
-
-                                ui.label(
-                                    egui::RichText::new(st_txt)
-                                        .color(st_col)
-                                        .strong()
-                                        .size(11.5),
-                                );
-
-                                if let Some(mins) = dev.estimated_minutes_left {
-                                    let time_str = lang.format_time_left(mins, dev.is_charging);
-                                    ui.label(
-                                        egui::RichText::new(format!("• {time_str}"))
-                                            .size(11.5)
-                                            .weak(),
-                                    );
-                                }
-                            });
-
-                            ui.add_space(6.0);
-                            let (dev_low, dev_crit) = config.get_device_thresholds(&dev.id);
-                            Self::paint_battery_sparkline(
-                                ui,
-                                history.points_for(&dev.id),
-                                dev.percentage,
-                                dev.is_charging,
-                                dev_low,
-                                dev_crit,
-                                lang,
-                            );
-
-                            ui.add_space(6.0);
-
-                            // Collapsible Per-Device Customization
-                            let dev_cfg =
-                                config.device_configs.entry(dev.id.clone()).or_default();
-                            egui::CollapsingHeader::new(lang.heading_per_device_settings())
-                                .id_salt(("per_device_settings", &dev.id))
-                                .show(ui, |ui| {
-                                ui.add_space(2.0);
-                                // Nickname edit
-                                ui.horizontal(|ui| {
-                                    ui.label(egui::RichText::new(lang.nickname_label()).size(11.5));
-                                    let mut name_buf =
-                                        dev_cfg.custom_name.clone().unwrap_or_default();
-                                    if ui.text_edit_singleline(&mut name_buf).changed() {
-                                        dev_cfg.custom_name = if name_buf.trim().is_empty() {
-                                            None
-                                        } else {
-                                            Some(name_buf)
-                                        };
-                                        cfg_changed = true;
-                                    }
-                                });
-
-                                // Custom alert threshold slider
-                                ui.horizontal(|ui| {
-                                    let mut use_custom = dev_cfg.low_threshold.is_some();
-                                    if ui
-                                        .checkbox(&mut use_custom, lang.label_custom_low_alert())
-                                        .changed()
-                                    {
-                                        if use_custom {
-                                            dev_cfg.low_threshold =
-                                                Some(config.low_battery_threshold);
-                                        } else {
-                                            dev_cfg.low_threshold = None;
-                                        }
-                                        cfg_changed = true;
-                                    }
-                                    if let Some(ref mut low_thresh) = dev_cfg.low_threshold {
-                                        if ui
-                                            .add(
-                                                egui::Slider::new(low_thresh, 5..=50)
-                                                    .suffix("%"),
-                                            )
-                                            .changed()
-                                        {
-                                            cfg_changed = true;
-                                        }
-                                    }
-                                });
-
-                                // Mute & Hide toggles
-                                ui.horizontal(|ui| {
-                                    if ui
-                                        .checkbox(
-                                            &mut dev_cfg.mute_alerts,
-                                            lang.label_mute_alerts(),
-                                        )
-                                        .changed()
-                                    {
-                                        cfg_changed = true;
-                                    }
-                                    if ui
-                                        .checkbox(
-                                            &mut dev_cfg.hidden,
-                                            lang.label_hide_from_dock(),
-                                        )
-                                        .changed()
-                                    {
-                                        cfg_changed = true;
-                                    }
-                                });
-                            });
-                        });
-                        ui.add_space(4.0);
                         });
                     }
                     if let Some((dev_id, delta)) = pending_move {
                         if config.move_device_order(&current_ids, &dev_id, delta) {
-                            cfg_changed = true;
+                            save_sched.request_immediate();
                         }
                     }
-                    if cfg_changed {
-                        config.save();
-                    }
+                }
+
+                if config.device_configs.values().any(|c| c.hidden) {
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Restore hidden devices").clicked() {
+                            for dev_cfg in config.device_configs.values_mut() {
+                                dev_cfg.hidden = false;
+                            }
+                            save_sched.request_immediate();
+                        }
+                    });
                 }
             }
             SettingsTab::Settings => {
@@ -635,9 +897,9 @@ impl SettingsWindow {
                     let back_btn = egui::Button::new(
                         egui::RichText::new(format!("← {}", lang.tab_devices()))
                             .size(11.5)
-                            .color(egui::Color32::from_white_alpha(220)),
+                            .color(palette.text_primary),
                     )
-                    .fill(egui::Color32::from_white_alpha(16))
+                    .fill(palette.btn_bg)
                     .corner_radius(6.0);
                     if ui.add(back_btn).clicked() {
                         *active_tab = SettingsTab::Devices;
@@ -669,28 +931,38 @@ impl SettingsWindow {
                     ui.horizontal(|ui| {
                         ui.label(lang.low_battery_warning());
                         let mut low = config.low_battery_threshold;
-                        if ui
-                            .add(egui::Slider::new(&mut low, 5..=40).suffix("%"))
-                            .changed()
-                        {
+                        let slider_resp =
+                            ui.add(egui::Slider::new(&mut low, 5..=40).suffix("%"));
+                        if slider_resp.changed() {
                             config.low_battery_threshold = low;
                             if config.critical_battery_threshold > config.low_battery_threshold {
                                 config.critical_battery_threshold = config.low_battery_threshold;
                             }
-                            config.save();
+                            save_sched.request_debounced(now);
+                        }
+                        if slider_resp.drag_stopped()
+                            || slider_resp.lost_focus()
+                            || slider_resp.clicked()
+                        {
+                            save_sched.request_immediate();
                         }
                     });
 
                     ui.horizontal(|ui| {
                         ui.label(lang.critical_battery_warning());
                         let mut crit = config.critical_battery_threshold;
-                        if ui
-                            .add(egui::Slider::new(&mut crit, 1..=15).suffix("%"))
-                            .changed()
-                        {
+                        let slider_resp =
+                            ui.add(egui::Slider::new(&mut crit, 1..=15).suffix("%"));
+                        if slider_resp.changed() {
                             config.critical_battery_threshold =
                                 crit.min(config.low_battery_threshold);
-                            config.save();
+                            save_sched.request_debounced(now);
+                        }
+                        if slider_resp.drag_stopped()
+                            || slider_resp.lost_focus()
+                            || slider_resp.clicked()
+                        {
+                            save_sched.request_immediate();
                         }
                     });
 
@@ -704,7 +976,7 @@ impl SettingsWindow {
                         .changed()
                     {
                         config.audio_alert_enabled = audio_on;
-                        config.save();
+                        save_sched.request_immediate();
                     }
 
                     ui.horizontal(|ui| {
@@ -722,7 +994,7 @@ impl SettingsWindow {
                         .changed()
                     {
                         config.visual_alert_enabled = visual_on;
-                        config.save();
+                        save_sched.request_immediate();
                     }
 
                     ui.add_space(4.0);
@@ -733,7 +1005,7 @@ impl SettingsWindow {
                         .changed()
                     {
                         config.full_charge_alert_enabled = full_chg;
-                        config.save();
+                        save_sched.request_immediate();
                     }
                 });
 
@@ -772,7 +1044,7 @@ impl SettingsWindow {
                     );
 
                     if config.theme_mode != current_theme {
-                        config.save();
+                        save_sched.request_immediate();
                     }
                 });
 
@@ -794,7 +1066,7 @@ impl SettingsWindow {
                         .changed()
                     {
                         config.show_percentage_text = show_pct;
-                        config.save();
+                        save_sched.request_immediate();
                     }
                 });
 
@@ -819,7 +1091,7 @@ impl SettingsWindow {
                             )
                             .changed()
                         {
-                            config.save();
+                            save_sched.request_immediate();
                         }
                         ui.add_space(6.0);
                     }
@@ -853,7 +1125,7 @@ impl SettingsWindow {
                         );
 
                         if config.position_mode != current_mode {
-                            config.save();
+                            save_sched.request_immediate();
                         }
 
                         ui.add_space(6.0);
@@ -864,7 +1136,7 @@ impl SettingsWindow {
                             )
                             .changed()
                         {
-                            config.save();
+                            save_sched.request_immediate();
                         }
                         if ui
                             .checkbox(
@@ -873,7 +1145,7 @@ impl SettingsWindow {
                             )
                             .changed()
                         {
-                            config.save();
+                            save_sched.request_immediate();
                         }
 
                         ui.add_space(4.0);
@@ -881,7 +1153,7 @@ impl SettingsWindow {
                             config.position_mode = DockPositionMode::TaskbarLeftOfTray;
                             config.custom_pos_x = 0.0;
                             config.custom_pos_y = 0.0;
-                            config.save();
+                            save_sched.request_immediate();
                         }
                     });
                 });
@@ -910,7 +1182,7 @@ impl SettingsWindow {
                         .changed()
                     {
                         config.game_overlay_enabled = game_on;
-                        config.save();
+                        save_sched.request_immediate();
                     }
 
                     ui.add_space(4.0);
@@ -921,7 +1193,7 @@ impl SettingsWindow {
                         .changed()
                     {
                         config.game_overlay_hotkey_enabled = hk_on;
-                        config.save();
+                        save_sched.request_immediate();
                     }
 
                     if config.game_overlay_hotkey_enabled {
@@ -968,7 +1240,7 @@ impl SettingsWindow {
 
                             if let Some(new_hk) = captured {
                                 config.game_overlay_hotkey = new_hk;
-                                config.save();
+                                save_sched.request_immediate();
                                 is_recording = false;
                                 ui.data_mut(|d| d.insert_temp(rec_id, false));
                             } else if cancelled {
@@ -990,14 +1262,14 @@ impl SettingsWindow {
                             } else {
                                 config.game_overlay_hotkey.display_string()
                             };
-                            let btn_fill = if is_recording {
-                                egui::Color32::from_rgb(37, 99, 235)
+                            let (btn_fill, btn_fg) = if is_recording {
+                                (egui::Color32::from_rgb(37, 99, 235), egui::Color32::WHITE)
                             } else {
-                                egui::Color32::from_rgb(38, 42, 52)
+                                (palette.hotkey_btn_bg, palette.text_primary)
                             };
                             let hk_btn = egui::Button::new(
                                 egui::RichText::new(btn_text)
-                                    .color(egui::Color32::WHITE)
+                                    .color(btn_fg)
                                     .strong()
                                     .size(11.5),
                             )
@@ -1015,7 +1287,7 @@ impl SettingsWindow {
                                 && ui.button(lang.game_overlay_hotkey_reset()).clicked()
                             {
                                 config.game_overlay_hotkey = def_hk;
-                                config.save();
+                                save_sched.request_immediate();
                             }
                         });
 
@@ -1080,7 +1352,7 @@ impl SettingsWindow {
 
                         if corner != config.game_overlay_corner {
                             config.game_overlay_corner = corner;
-                            config.save();
+                            save_sched.request_immediate();
                         }
 
                         ui.add_space(4.0);
@@ -1089,35 +1361,50 @@ impl SettingsWindow {
                             ui.horizontal(|ui| {
                                 ui.label(lang.overlay_custom_x_label());
                                 let mut x_pct = config.game_overlay_custom_x_pct;
-                                if ui
-                                    .add(egui::Slider::new(&mut x_pct, 0.0..=100.0).suffix("%"))
-                                    .changed()
-                                {
+                                let slider_resp =
+                                    ui.add(egui::Slider::new(&mut x_pct, 0.0..=100.0).suffix("%"));
+                                if slider_resp.changed() {
                                     config.game_overlay_custom_x_pct = x_pct;
-                                    config.save();
+                                    save_sched.request_debounced(now);
+                                }
+                                if slider_resp.drag_stopped()
+                                    || slider_resp.lost_focus()
+                                    || slider_resp.clicked()
+                                {
+                                    save_sched.request_immediate();
                                 }
                             });
                             ui.horizontal(|ui| {
                                 ui.label(lang.overlay_custom_y_label());
                                 let mut y_pct = config.game_overlay_custom_y_pct;
-                                if ui
-                                    .add(egui::Slider::new(&mut y_pct, 0.0..=100.0).suffix("%"))
-                                    .changed()
-                                {
+                                let slider_resp =
+                                    ui.add(egui::Slider::new(&mut y_pct, 0.0..=100.0).suffix("%"));
+                                if slider_resp.changed() {
                                     config.game_overlay_custom_y_pct = y_pct;
-                                    config.save();
+                                    save_sched.request_debounced(now);
+                                }
+                                if slider_resp.drag_stopped()
+                                    || slider_resp.lost_focus()
+                                    || slider_resp.clicked()
+                                {
+                                    save_sched.request_immediate();
                                 }
                             });
                         } else {
                             ui.horizontal(|ui| {
                                 ui.label(lang.overlay_margin_label());
                                 let mut margin = config.game_overlay_margin;
-                                if ui
-                                    .add(egui::Slider::new(&mut margin, 0.0..=100.0).suffix("px"))
-                                    .changed()
-                                {
+                                let slider_resp =
+                                    ui.add(egui::Slider::new(&mut margin, 0.0..=100.0).suffix("px"));
+                                if slider_resp.changed() {
                                     config.game_overlay_margin = margin;
-                                    config.save();
+                                    save_sched.request_debounced(now);
+                                }
+                                if slider_resp.drag_stopped()
+                                    || slider_resp.lost_focus()
+                                    || slider_resp.clicked()
+                                {
+                                    save_sched.request_immediate();
                                 }
                             });
                         }
@@ -1133,7 +1420,7 @@ impl SettingsWindow {
                             .changed()
                         {
                             config.game_overlay_click_through = click_through;
-                            config.save();
+                            save_sched.request_immediate();
                         }
 
                         let mut always_on = config.game_overlay_always_on;
@@ -1142,7 +1429,7 @@ impl SettingsWindow {
                             .changed()
                         {
                             config.game_overlay_always_on = always_on;
-                            config.save();
+                            save_sched.request_immediate();
                         }
                     }
                 });
@@ -1174,7 +1461,7 @@ impl SettingsWindow {
                         });
                     if cur_lang != config.language {
                         config.language = cur_lang;
-                        config.save();
+                        save_sched.request_immediate();
                     }
 
                     ui.add_space(6.0);
@@ -1190,7 +1477,7 @@ impl SettingsWindow {
                             && ui.button(lang.use_system_language_button()).clicked()
                         {
                             config.language = target_sys_lang;
-                            config.save();
+                            save_sched.request_immediate();
                         }
                     });
                 });
@@ -1218,8 +1505,28 @@ impl SettingsWindow {
                     {
                         config.start_with_windows = start_win;
                         let _ = set_run_at_startup(start_win);
-                        config.save();
+                        save_sched.request_immediate();
                     }
+
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.label("Polling interval:");
+                        let mut poll_secs = config.poll_interval_secs.clamp(2, 60);
+                        let slider_resp =
+                            ui.add(egui::Slider::new(&mut poll_secs, 2..=60).suffix("s"));
+                        if slider_resp.changed() {
+                            config.poll_interval_secs = poll_secs;
+                            save_sched.request_debounced(now);
+                        }
+                        if slider_resp.drag_stopped()
+                            || slider_resp.lost_focus()
+                            || slider_resp.clicked()
+                        {
+                            save_sched.request_immediate();
+                        }
+                    });
+
+                    ui.add_space(4.0);
 
                     let mut auto_up = config.auto_update;
                     if ui
@@ -1227,7 +1534,7 @@ impl SettingsWindow {
                         .changed()
                     {
                         config.auto_update = auto_up;
-                        config.save();
+                        save_sched.request_immediate();
                     }
 
                     ui.add_space(4.0);
@@ -1244,7 +1551,7 @@ impl SettingsWindow {
                             crate::updater::UpdateStatus::UpToDate => {
                                 ui.label(
                                     egui::RichText::new(lang.up_to_date_label())
-                                        .color(egui::Color32::from_rgb(34, 197, 94)),
+                                        .color(palette.ok_text),
                                 );
                             }
                             crate::updater::UpdateStatus::UpdateAvailable {
@@ -1253,34 +1560,33 @@ impl SettingsWindow {
                             } => {
                                 ui.label(
                                     egui::RichText::new(lang.new_version_available_label(&version))
-                                        .color(egui::Color32::from_rgb(56, 189, 248))
+                                        .color(palette.charging_text)
                                         .strong(),
                                 );
                                 if ui.button(lang.install_update_button()).clicked() {
-                                    let v = version.clone();
-                                    let u = download_url.clone();
-                                    std::thread::spawn(move || {
-                                        let _ = crate::updater::download_and_run_installer(&u, &v);
-                                    });
+                                    crate::updater::install_update_async(
+                                        download_url.clone(),
+                                        version.clone(),
+                                    );
                                 }
                             }
                             crate::updater::UpdateStatus::Downloading { version } => {
                                 ui.label(
                                     egui::RichText::new(lang.downloading_label(&version))
-                                        .color(egui::Color32::from_rgb(56, 189, 248)),
+                                        .color(palette.charging_text),
                                 );
                             }
                             crate::updater::UpdateStatus::Installing { version } => {
                                 ui.label(
                                     egui::RichText::new(lang.installing_label(&version))
-                                        .color(egui::Color32::from_rgb(34, 197, 94))
+                                        .color(palette.ok_text)
                                         .strong(),
                                 );
                             }
                             crate::updater::UpdateStatus::Failed(err) => {
                                 ui.label(
                                     egui::RichText::new(lang.update_failed_label(&err))
-                                        .color(egui::Color32::from_rgb(239, 68, 68))
+                                        .color(palette.err_text)
                                         .weak(),
                                 );
                             }
@@ -1306,7 +1612,7 @@ impl SettingsWindow {
                         if now_t < copied_until {
                             ui.label(
                                 egui::RichText::new(lang.diagnostics_copied_label())
-                                    .color(egui::Color32::from_rgb(34, 197, 94))
+                                    .color(palette.ok_text)
                                     .strong()
                                     .size(11.5),
                             );
@@ -1393,6 +1699,9 @@ pub struct SettingsApp {
     last_config_reload: std::time::Instant,
     last_history_reload: std::time::Instant,
     last_snapshot_poll: std::time::Instant,
+    last_language: crate::i18n::Language,
+    last_is_light: Option<bool>,
+    save_sched: SaveScheduler,
     active_tab: SettingsTab,
 }
 
@@ -1402,8 +1711,14 @@ fn live_snapshot_max_age_secs(config: &AppConfig) -> u64 {
 
 impl SettingsApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let config = AppConfig::load();
-        crate::i18n::configure_egui_fonts(&cc.egui_ctx, config.language, true);
+        let mut config = AppConfig::load();
+        let actual_autostart = crate::platform::is_autostart_enabled();
+        if config.start_with_windows != actual_autostart {
+            config.start_with_windows = actual_autostart;
+            config.save();
+        }
+        let last_language = config.language;
+        crate::i18n::configure_egui_fonts(&cc.egui_ctx, last_language, true);
         let max_age = live_snapshot_max_age_secs(&config);
         let (engine, devices) =
             if let Some(shared_devices) = crate::battery_service::load_live_snapshot(max_age) {
@@ -1430,6 +1745,9 @@ impl SettingsApp {
             last_config_reload: now,
             last_history_reload: now,
             last_snapshot_poll: now,
+            last_language,
+            last_is_light: None,
+            save_sched: SaveScheduler::default(),
             active_tab: SettingsTab::Devices,
         }
     }
@@ -1468,8 +1786,10 @@ impl SettingsApp {
     }
 
     fn reload_external_config_if_due(&mut self) {
-        let path = AppConfig::config_path();
-        sync_external_config_if_due(&mut self.config, &mut self.last_config_reload, &path);
+        if !self.save_sched.has_unsaved_changes() {
+            let path = AppConfig::config_path();
+            sync_external_config_if_due(&mut self.config, &mut self.last_config_reload, &path);
+        }
         if self.last_history_reload.elapsed() >= std::time::Duration::from_secs(5) {
             self.last_history_reload = std::time::Instant::now();
             self.history = crate::battery_service::load_app_history();
@@ -1499,17 +1819,31 @@ impl eframe::App for SettingsApp {
         self.reload_external_config_if_due();
         self.sync_devices();
 
-        let mut visuals = egui::Visuals::dark();
-        visuals.panel_fill = egui::Color32::from_rgb(18, 20, 24);
-        visuals.window_fill = egui::Color32::from_rgb(18, 20, 24);
-        ctx.set_visuals(visuals);
+        if self.config.language != self.last_language {
+            self.last_language = self.config.language;
+            crate::i18n::configure_egui_fonts(ctx, self.last_language, true);
+        }
+
+        let is_light = self.config.is_effective_light_theme();
+        let palette = SettingsPalette::from_light(is_light);
+        if self.last_is_light != Some(is_light) {
+            self.last_is_light = Some(is_light);
+            let mut visuals = if is_light {
+                egui::Visuals::light()
+            } else {
+                egui::Visuals::dark()
+            };
+            visuals.panel_fill = palette.bg;
+            visuals.window_fill = palette.bg;
+            ctx.set_visuals(visuals);
+        }
 
         let lang = self.config.language;
         let mut refresh_requested = false;
         egui::TopBottomPanel::top("settings_header")
             .frame(
                 egui::Frame::NONE
-                    .fill(egui::Color32::from_rgb(18, 20, 24))
+                    .fill(palette.bg)
                     .inner_margin(egui::Margin {
                         left: 16,
                         right: 16,
@@ -1534,12 +1868,9 @@ impl eframe::App for SettingsApp {
         egui::TopBottomPanel::bottom("settings_footer")
             .frame(
                 egui::Frame::NONE
-                    .fill(egui::Color32::from_rgb(18, 20, 24))
+                    .fill(palette.bg)
                     .inner_margin(egui::Margin::symmetric(16, 10))
-                    .stroke(egui::Stroke::new(
-                        1.0_f32,
-                        egui::Color32::from_white_alpha(18),
-                    )),
+                    .stroke(egui::Stroke::new(1.0_f32, palette.divider)),
             )
             .show(ctx, |ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1552,7 +1883,7 @@ impl eframe::App for SettingsApp {
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::NONE
-                    .fill(egui::Color32::from_rgb(18, 20, 24))
+                    .fill(palette.bg)
                     .inner_margin(egui::Margin {
                         left: 16,
                         right: 10,
@@ -1579,33 +1910,36 @@ impl eframe::App for SettingsApp {
                                     &mut self.config,
                                     &self.devices,
                                     &self.history,
+                                    &mut self.save_sched,
                                 );
                             });
                     });
             });
 
+        let now = std::time::Instant::now();
+        self.save_sched.flush_if_due(&self.config, now);
+
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
 
         if !self.is_open || ctx.input(|i| i.viewport().close_requested()) {
+            self.save_sched.flush_all(&self.config);
             std::process::exit(0);
         }
     }
 }
 
 pub fn run_standalone_settings() -> eframe::Result<()> {
-    let (acquired, _guard) = crate::platform::acquire_single_instance("Global\\BatteryDockSettingsMutex");
+    let (acquired, _guard) =
+        crate::platform::acquire_single_instance("Local\\BatteryDockSettingsMutex");
     if !acquired {
         #[cfg(windows)]
         unsafe {
-            use windows::core::w;
             use windows::Win32::UI::WindowsAndMessaging::{
-                FindWindowW, SetForegroundWindow, ShowWindow, SW_RESTORE,
+                SetForegroundWindow, ShowWindow, SW_RESTORE,
             };
-            if let Ok(hwnd) = FindWindowW(None, w!("BatteryDock")) {
-                if !hwnd.0.is_null() {
-                    let _ = ShowWindow(hwnd, SW_RESTORE);
-                    let _ = SetForegroundWindow(hwnd);
-                }
+            if let Some(hwnd) = crate::platform::find_own_settings_window() {
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+                let _ = SetForegroundWindow(hwnd);
             }
         }
         return Ok(());
@@ -1749,5 +2083,38 @@ mod tests {
             &cfg,
         );
         assert_eq!(c_chg, egui::Color32::from_rgb(34, 197, 94));
+    }
+
+    #[test]
+    fn test_save_scheduler_debounces_and_flushes() {
+        let mut sched = SaveScheduler::default();
+        let t0 = std::time::Instant::now();
+        assert!(!sched.has_unsaved_changes());
+        assert!(!sched.should_save_now(t0));
+
+        sched.request_debounced(t0);
+        assert!(sched.has_unsaved_changes());
+        assert!(!sched.should_save_now(t0 + std::time::Duration::from_millis(100)));
+        assert!(sched.should_save_now(t0 + SAVE_DEBOUNCE));
+
+        // Immediate request overrides debounce delay
+        sched.mark_saved();
+        sched.request_debounced(t0);
+        sched.request_immediate();
+        assert!(sched.should_save_now(t0));
+        sched.mark_saved();
+        assert!(!sched.has_unsaved_changes());
+    }
+
+    #[test]
+    fn test_settings_palette_dark_and_light_contrast() {
+        let dark = SettingsPalette::from_light(false);
+        let light = SettingsPalette::from_light(true);
+        assert!(!dark.is_light);
+        assert!(light.is_light);
+        assert_ne!(dark.bg, light.bg);
+        assert_ne!(dark.card_bg, light.card_bg);
+        assert_ne!(dark.text_primary, light.text_primary);
+        assert_ne!(dark.chart_bg, light.chart_bg);
     }
 }
