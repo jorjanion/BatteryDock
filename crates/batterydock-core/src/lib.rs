@@ -251,6 +251,27 @@ type HidJob = Box<dyn FnOnce(&hidapi::HidApi) + Send>;
 static HID_WORKER_TX: std::sync::OnceLock<crossbeam_channel::Sender<HidJob>> =
     std::sync::OnceLock::new();
 
+const HID_INIT_RETRY_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(5);
+const HID_REFRESH_COOLDOWN: std::time::Duration = std::time::Duration::from_millis(500);
+
+static HID_CACHE_INVALIDATED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Requests that the next `with_hid_api` invocation refresh the HID device list
+/// regardless of the coalesce cooldown.
+pub(crate) fn invalidate_hid_device_cache() {
+    HID_CACHE_INVALIDATED.store(true, std::sync::atomic::Ordering::Release);
+}
+
+fn should_refresh_hid_cache(
+    invalidated: bool,
+    last_refresh: Option<std::time::Instant>,
+    now: std::time::Instant,
+    cooldown: std::time::Duration,
+) -> bool {
+    invalidated || last_refresh.is_none_or(|t| now.saturating_duration_since(t) >= cooldown)
+}
+
 /// Runs `f` on a single dedicated HID worker thread with a long-lived `HidApi` instance.
 /// On macOS, `IOHIDManager` in `hidapi` must remain on the same OS thread and avoid
 /// repeated `hid_init`/`hid_exit` cycles.
@@ -263,9 +284,35 @@ pub fn with_hid_api<R: Send + 'static>(
             .name("hid-worker".to_string())
             .spawn(move || {
                 let mut api_opt = hidapi::HidApi::new().ok();
+                let mut last_init_attempt = std::time::Instant::now();
+                let mut last_refresh = api_opt.as_ref().map(|_| std::time::Instant::now());
+                if api_opt.is_some() {
+                    // HidApi::new() already performs an initial device enumeration.
+                    HID_CACHE_INVALIDATED.store(false, std::sync::atomic::Ordering::Release);
+                }
                 while let Ok(job) = rx.recv() {
+                    if api_opt.is_none() && last_init_attempt.elapsed() >= HID_INIT_RETRY_COOLDOWN {
+                        last_init_attempt = std::time::Instant::now();
+                        api_opt = hidapi::HidApi::new().ok();
+                        if api_opt.is_some() {
+                            last_refresh = Some(std::time::Instant::now());
+                            HID_CACHE_INVALIDATED
+                                .store(false, std::sync::atomic::Ordering::Release);
+                        }
+                    }
                     if let Some(ref mut api) = api_opt {
-                        let _ = api.refresh_devices();
+                        let invalidated =
+                            HID_CACHE_INVALIDATED.swap(false, std::sync::atomic::Ordering::AcqRel);
+                        let now = std::time::Instant::now();
+                        if should_refresh_hid_cache(
+                            invalidated,
+                            last_refresh,
+                            now,
+                            HID_REFRESH_COOLDOWN,
+                        ) {
+                            let _ = api.refresh_devices();
+                            last_refresh = Some(std::time::Instant::now());
+                        }
                         job(api);
                     }
                 }
@@ -411,5 +458,31 @@ mod tests {
         let encoded = toml::to_string(&snapshot).expect("serialize snapshot");
         let decoded: BatterySnapshot = toml::from_str(&encoded).expect("deserialize snapshot");
         assert_eq!(decoded, snapshot);
+    }
+
+    #[test]
+    fn test_should_refresh_hid_cache_coalesces_within_cooldown() {
+        let base = std::time::Instant::now();
+        let cooldown = std::time::Duration::from_millis(500);
+
+        assert!(should_refresh_hid_cache(false, None, base, cooldown));
+        assert!(!should_refresh_hid_cache(
+            false,
+            Some(base),
+            base + std::time::Duration::from_millis(100),
+            cooldown
+        ));
+        assert!(should_refresh_hid_cache(
+            true,
+            Some(base),
+            base + std::time::Duration::from_millis(100),
+            cooldown
+        ));
+        assert!(should_refresh_hid_cache(
+            false,
+            Some(base),
+            base + std::time::Duration::from_millis(500),
+            cooldown
+        ));
     }
 }

@@ -103,6 +103,9 @@ pub fn default_collectors() -> Vec<Box<dyn BatteryCollector>> {
 
 /// Polls all provided collectors and deduplicates detected devices by `id` in collector order.
 pub fn collect_devices(collectors: &[Box<dyn BatteryCollector>]) -> Vec<DeviceBattery> {
+    // Coalesce HID enumeration across all collectors in this poll cycle.
+    super::invalidate_hid_device_cache();
+
     let mut all_devices: Vec<DeviceBattery> = Vec::new();
     let mut seen_ids = HashSet::new();
 
