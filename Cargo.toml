@@ -16,6 +16,8 @@ batterydock-core = { path = "crates/batterydock-core" }
 eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow"] }
 egui = "0.31"
 serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
 toml = "0.8"
 directories = "6.0"
 crossbeam-channel = "0.5"
