@@ -9,6 +9,16 @@ pub struct HistorySample {
     pub is_charging: bool,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct UpdateContext {
+    now: Instant,
+    percentage: u8,
+    is_charging: bool,
+    dev_type: DeviceType,
+    source: BatterySource,
+    system_idle_secs: u64,
+}
+
 #[derive(Debug, Clone)]
 pub struct DeviceStateTracker {
     pub samples: VecDeque<HistorySample>,
@@ -45,26 +55,31 @@ impl DeviceStateTracker {
     ) {
         let system_idle_secs = get_system_idle_seconds().unwrap_or(0);
         self.update_with_context(
-            Instant::now(),
-            percentage,
-            is_charging,
-            dev_type,
-            source,
-            system_idle_secs,
+            UpdateContext {
+                now: Instant::now(),
+                percentage,
+                is_charging,
+                dev_type,
+                source,
+                system_idle_secs,
+            },
             || is_audio_playback_active().unwrap_or(false),
         );
     }
 
     fn update_with_context(
         &mut self,
-        now: Instant,
-        percentage: u8,
-        is_charging: bool,
-        dev_type: DeviceType,
-        source: BatterySource,
-        system_idle_secs: u64,
+        ctx: UpdateContext,
         audio_playback_active: impl FnOnce() -> bool,
     ) {
+        let UpdateContext {
+            now,
+            percentage,
+            is_charging,
+            dev_type,
+            source,
+            system_idle_secs,
+        } = ctx;
         // 1. If battery percentage or charging status changed, or device is charging, it is active
         if percentage != self.last_percentage || is_charging != self.last_charging || is_charging {
             self.last_active = now;
@@ -256,12 +271,14 @@ impl BatteryIntelligence {
                 .or_insert_with(|| DeviceStateTracker::new(dev.percentage, dev.is_charging));
 
             tracker.update_with_context(
-                now,
-                dev.percentage,
-                dev.is_charging,
-                dev.device_type,
-                dev.source,
-                system_idle_secs,
+                UpdateContext {
+                    now,
+                    percentage: dev.percentage,
+                    is_charging: dev.is_charging,
+                    dev_type: dev.device_type,
+                    source: dev.source,
+                    system_idle_secs,
+                },
                 || {
                     *cached_audio_active
                         .get_or_insert_with(|| is_audio_playback_active().unwrap_or(false))
@@ -391,24 +408,28 @@ mod tests {
 
             // Active user, constant 80% for 10 minutes
             tracker.update_with_context(
-                start + Duration::from_secs(600),
-                80,
-                false,
-                DeviceType::Headset,
-                source,
-                15,
+                UpdateContext {
+                    now: start + Duration::from_secs(600),
+                    percentage: 80,
+                    is_charging: false,
+                    dev_type: DeviceType::Headset,
+                    source,
+                    system_idle_secs: 15,
+                },
                 || false,
             );
             assert!(!tracker.is_asleep);
 
             // Idle user, constant 80% for 35 minutes (no audio check needed for BT)
             tracker.update_with_context(
-                start + Duration::from_secs(2100),
-                80,
-                false,
-                DeviceType::Headset,
-                source,
-                1500,
+                UpdateContext {
+                    now: start + Duration::from_secs(2100),
+                    percentage: 80,
+                    is_charging: false,
+                    dev_type: DeviceType::Headset,
+                    source,
+                    system_idle_secs: 1500,
+                },
                 || false,
             );
             assert!(
@@ -426,12 +447,14 @@ mod tests {
         // User active -> stays awake even after >20 mins with same 80% battery, without calling audio check
         let mut audio_checked = false;
         tracker.update_with_context(
-            start + Duration::from_secs(1500),
-            80,
-            false,
-            DeviceType::Headset,
-            BatterySource::AudioHeadsetHid,
-            10,
+            UpdateContext {
+                now: start + Duration::from_secs(1500),
+                percentage: 80,
+                is_charging: false,
+                dev_type: DeviceType::Headset,
+                source: BatterySource::AudioHeadsetHid,
+                system_idle_secs: 10,
+            },
             || {
                 audio_checked = true;
                 false
@@ -442,48 +465,56 @@ mod tests {
 
         // User idle, but audio is playing -> stays awake
         tracker.update_with_context(
-            start + Duration::from_secs(3000),
-            80,
-            false,
-            DeviceType::Headset,
-            BatterySource::AudioHeadsetHid,
-            1500,
+            UpdateContext {
+                now: start + Duration::from_secs(3000),
+                percentage: 80,
+                is_charging: false,
+                dev_type: DeviceType::Headset,
+                source: BatterySource::AudioHeadsetHid,
+                system_idle_secs: 1500,
+            },
             || true,
         );
         assert!(!tracker.is_asleep);
 
         // Audio stops while user remains idle -> still awake before 20 minutes of silence
         tracker.update_with_context(
-            start + Duration::from_secs(3600),
-            80,
-            false,
-            DeviceType::Headset,
-            BatterySource::AudioHeadsetHid,
-            2100,
+            UpdateContext {
+                now: start + Duration::from_secs(3600),
+                percentage: 80,
+                is_charging: false,
+                dev_type: DeviceType::Headset,
+                source: BatterySource::AudioHeadsetHid,
+                system_idle_secs: 2100,
+            },
             || false,
         );
         assert!(!tracker.is_asleep);
 
         // 20 minutes after last audio playback while user is idle -> enters sleep mode
         tracker.update_with_context(
-            start + Duration::from_secs(4200),
-            80,
-            false,
-            DeviceType::Headset,
-            BatterySource::AudioHeadsetHid,
-            2700,
+            UpdateContext {
+                now: start + Duration::from_secs(4200),
+                percentage: 80,
+                is_charging: false,
+                dev_type: DeviceType::Headset,
+                source: BatterySource::AudioHeadsetHid,
+                system_idle_secs: 2700,
+            },
             || false,
         );
         assert!(tracker.is_asleep);
 
         // Audio resumes -> immediately wakes up
         tracker.update_with_context(
-            start + Duration::from_secs(4210),
-            80,
-            false,
-            DeviceType::Headset,
-            BatterySource::AudioHeadsetHid,
-            2710,
+            UpdateContext {
+                now: start + Duration::from_secs(4210),
+                percentage: 80,
+                is_charging: false,
+                dev_type: DeviceType::Headset,
+                source: BatterySource::AudioHeadsetHid,
+                system_idle_secs: 2710,
+            },
             || true,
         );
         assert!(!tracker.is_asleep);
@@ -495,12 +526,14 @@ mod tests {
         let start = tracker.last_active;
 
         tracker.update_with_context(
-            start + Duration::from_secs(1800),
-            70,
-            false,
-            DeviceType::VRHeadset,
-            BatterySource::GenericHid,
-            15,
+            UpdateContext {
+                now: start + Duration::from_secs(1800),
+                percentage: 70,
+                is_charging: false,
+                dev_type: DeviceType::VRHeadset,
+                source: BatterySource::GenericHid,
+                system_idle_secs: 15,
+            },
             || false,
         );
         assert!(!tracker.is_asleep);
@@ -513,36 +546,42 @@ mod tests {
 
         // Idle >= 5 mins without charging -> asleep
         tracker.update_with_context(
-            start + Duration::from_secs(400),
-            60,
-            false,
-            DeviceType::Mouse,
-            BatterySource::LogitechHidpp,
-            300,
+            UpdateContext {
+                now: start + Duration::from_secs(400),
+                percentage: 60,
+                is_charging: false,
+                dev_type: DeviceType::Mouse,
+                source: BatterySource::LogitechHidpp,
+                system_idle_secs: 300,
+            },
             || false,
         );
         assert!(tracker.is_asleep);
 
         // User moves mouse -> wakes up
         tracker.update_with_context(
-            start + Duration::from_secs(410),
-            60,
-            false,
-            DeviceType::Mouse,
-            BatterySource::LogitechHidpp,
-            10,
+            UpdateContext {
+                now: start + Duration::from_secs(410),
+                percentage: 60,
+                is_charging: false,
+                dev_type: DeviceType::Mouse,
+                source: BatterySource::LogitechHidpp,
+                system_idle_secs: 10,
+            },
             || false,
         );
         assert!(!tracker.is_asleep);
 
         // Charging while idle -> never sleeps
         tracker.update_with_context(
-            start + Duration::from_secs(1000),
-            60,
-            true,
-            DeviceType::Mouse,
-            BatterySource::LogitechHidpp,
-            500,
+            UpdateContext {
+                now: start + Duration::from_secs(1000),
+                percentage: 60,
+                is_charging: true,
+                dev_type: DeviceType::Mouse,
+                source: BatterySource::LogitechHidpp,
+                system_idle_secs: 500,
+            },
             || false,
         );
         assert!(!tracker.is_asleep);
