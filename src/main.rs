@@ -11,6 +11,8 @@ pub mod updater;
 use batterydock_core::{BatteryEngine, DeviceBattery};
 use config::{AppConfig, DockPositionMode, OverlayCorner, OverlayHotkey};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+#[cfg(windows)]
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -51,6 +53,7 @@ struct DockLayoutParams {
     game_overlay_hotkey: OverlayHotkey,
     show_floating_pill_macos: bool,
     show_on_all_monitors: bool,
+    show_percentage_text: bool,
 }
 
 struct DockSyncState {
@@ -80,6 +83,8 @@ struct BatteryDockApp {
     last_language: i18n::Language,
     last_mouse_passthrough: bool,
     last_config_reload: Instant,
+    #[cfg(windows)]
+    configured_secondary_hwnds: HashSet<isize>,
 }
 
 pub fn restart_app() {
@@ -169,6 +174,7 @@ fn refresh_layout_from_disk_and_engine(
         layout.game_overlay_hotkey = cfg.game_overlay_hotkey;
         layout.show_floating_pill_macos = cfg.show_floating_pill_macos;
         layout.show_on_all_monitors = cfg.show_on_all_monitors;
+        layout.show_percentage_text = cfg.show_percentage_text;
         return layout.clone();
     }
     sync.layout.lock().unwrap().clone()
@@ -277,10 +283,7 @@ fn sync_dock_window_once(
             should_be_visible = false;
         }
         if let Some(eng) = engine {
-            let show_pct = AppConfig::try_load()
-                .map(|c| c.show_percentage_text)
-                .unwrap_or(true);
-            ui::tray::update_macos_tray(eng.latest_snapshot(), show_pct);
+            ui::tray::update_macos_tray(eng.latest_snapshot(), params.show_percentage_text);
         }
     }
 
@@ -410,6 +413,7 @@ impl BatteryDockApp {
                 game_overlay_hotkey: config.game_overlay_hotkey,
                 show_floating_pill_macos: config.show_floating_pill_macos,
                 show_on_all_monitors: config.show_on_all_monitors,
+                show_percentage_text: config.show_percentage_text,
             }),
         });
 
@@ -566,6 +570,8 @@ impl BatteryDockApp {
             last_language: initial_lang,
             last_mouse_passthrough: false,
             last_config_reload: Instant::now(),
+            #[cfg(windows)]
+            configured_secondary_hwnds: HashSet::new(),
         }
     }
 
@@ -586,6 +592,7 @@ impl BatteryDockApp {
         layout.game_overlay_hotkey = self.config.game_overlay_hotkey;
         layout.show_floating_pill_macos = self.config.show_floating_pill_macos;
         layout.show_on_all_monitors = self.config.show_on_all_monitors;
+        layout.show_percentage_text = self.config.show_percentage_text;
     }
 }
 
@@ -702,6 +709,10 @@ impl eframe::App for BatteryDockApp {
         let show_secondary_docks = self.config.show_on_all_monitors;
 
         if show_secondary_docks {
+            #[cfg(windows)]
+            self.configured_secondary_hwnds.retain(|&h| {
+                h != 0 && unsafe { IsWindow(HWND(h as *mut std::ffi::c_void)).as_bool() }
+            });
             let all_monitors = TaskbarGeometry::detect_all();
             for mon in all_monitors.into_iter().filter(|m| !m.is_primary) {
                 let mon_id = mon.monitor_id;
@@ -768,6 +779,8 @@ impl eframe::App for BatteryDockApp {
                 let config_ref = &mut self.config;
                 let open_settings_ref = &mut self.open_settings;
                 let secondary_dock_ref = &mut self.secondary_dock;
+                #[cfg(windows)]
+                let configured_secondary_hwnds_ref = &mut self.configured_secondary_hwnds;
 
                 ctx.show_viewport_immediate(vp_id, vp_builder, |ctx, _class| {
                     #[cfg(windows)]
@@ -779,7 +792,9 @@ impl eframe::App for BatteryDockApp {
                         if !sec_hwnd.0.is_null() && IsWindow(sec_hwnd).as_bool() {
                             let sec_hwnd_val = sec_hwnd.0 as isize;
                             apply_overlay_ex_style(sec_hwnd_val);
-                            make_window_transparent(sec_hwnd_val);
+                            if configured_secondary_hwnds_ref.insert(sec_hwnd_val) {
+                                make_window_transparent(sec_hwnd_val);
+                            }
                             set_window_visible_noactivate(sec_hwnd_val, should_be_visible);
                             if should_be_visible {
                                 set_window_physical_rect(
@@ -790,7 +805,6 @@ impl eframe::App for BatteryDockApp {
                                     phys_h,
                                 );
                                 ensure_window_above_monitor_taskbar(sec_hwnd_val, target_rect);
-                                make_window_transparent(sec_hwnd_val);
                             }
                         }
                     }
@@ -847,7 +861,7 @@ fn main() -> eframe::Result<()> {
     }
 
     let (acquired, _instance_guard) =
-        crate::platform::acquire_single_instance("Global\\BatteryDockSingleInstanceMutex");
+        crate::platform::acquire_single_instance("Local\\BatteryDockSingleInstanceMutex");
     if !acquired {
         eprintln!("BatteryDock is already running.");
         return Ok(());
