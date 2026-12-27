@@ -1,6 +1,8 @@
 ; Inno Setup Script for BatteryDock
 #define MyAppName "BatteryDock"
+#ifndef MyAppVersion
 #define MyAppVersion "1.5.4"
+#endif
 #define MyAppPublisher "jorjanion"
 #define MyAppURL "https://github.com/jorjanion/BatteryDock"
 #define MyAppExeName "BatteryDock.exe"
