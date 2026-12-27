@@ -171,8 +171,6 @@ pub fn show_toast_with_hold(
 
         let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
         let _ = DestroyWindow(hwnd);
-        let _ = (WPARAM(0), LPARAM(0));
-        let _ = HWND(std::ptr::null_mut());
         Ok(())
     }
 }

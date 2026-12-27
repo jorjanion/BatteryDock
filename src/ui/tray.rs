@@ -1,23 +1,69 @@
-use batterydock_core::{DeviceBattery, DeviceType};
+use batterydock_core::DeviceBattery;
+#[cfg(target_os = "macos")]
+use batterydock_core::DeviceType;
 use crate::i18n::Language;
 use tray_icon::menu::{Menu, MenuId, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
+struct TrayLabels {
+    #[cfg(target_os = "macos")]
+    no_devices: String,
+    settings: String,
+    refresh: String,
+    check_updates: String,
+    reset: String,
+    restart: String,
+    quit: String,
+    language: String,
+}
+
+fn build_tray_labels(lang: Language) -> TrayLabels {
+    #[cfg(target_os = "macos")]
+    {
+        TrayLabels {
+            no_devices: lang.no_devices_connected().to_string(),
+            settings: format!("{}...", lang.context_menu_settings()),
+            refresh: lang.context_menu_refresh().to_string(),
+            check_updates: format!("{}...", lang.check_updates_now_button()),
+            reset: lang.context_menu_reset().to_string(),
+            restart: lang.context_menu_restart().to_string(),
+            quit: lang.context_menu_exit().to_string(),
+            language: lang.heading_language().to_string(),
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        TrayLabels {
+            settings: format!("⚙ {}", lang.context_menu_settings()),
+            refresh: format!("🔄 {}", lang.context_menu_refresh()),
+            check_updates: format!("🔎 {}", lang.check_updates_now_button()),
+            reset: format!("📌 {}", lang.context_menu_reset()),
+            restart: format!("♻ {}", lang.context_menu_restart()),
+            quit: format!("❌ {}", lang.context_menu_exit()),
+            language: format!("🌐 {}", lang.heading_language()),
+        }
+    }
+}
+
 pub struct SystemTray {
     _tray_icon: TrayIcon,
+    #[cfg(target_os = "macos")]
     menu: Menu,
+    #[cfg(target_os = "macos")]
     device_items: Vec<MenuItem>,
+    #[cfg(target_os = "macos")]
     no_devices_item: MenuItem,
     _version_item: MenuItem,
     _version_separator: PredefinedMenuItem,
+    #[cfg(target_os = "macos")]
     _separator: PredefinedMenuItem,
-    _settings_item: MenuItem,
-    _refresh_item: MenuItem,
-    _check_updates_item: MenuItem,
-    _reset_item: MenuItem,
-    _restart_item: MenuItem,
-    _quit_item: MenuItem,
-    _language_submenu: Submenu,
+    settings_item: MenuItem,
+    refresh_item: MenuItem,
+    check_updates_item: MenuItem,
+    reset_item: MenuItem,
+    restart_item: MenuItem,
+    quit_item: MenuItem,
+    language_submenu: Submenu,
     pub language_item_ids: Vec<(MenuId, Language)>,
     pub settings_item_id: MenuId,
     pub refresh_item_id: MenuId,
@@ -61,6 +107,11 @@ impl SystemTray {
 
         let icon = Icon::from_rgba(rgba, width, height)?;
 
+        let lang = crate::config::AppConfig::try_load()
+            .map(|c| c.language)
+            .unwrap_or_default();
+        let labels = build_tray_labels(lang);
+
         let menu = Menu::new();
         let version_item = MenuItem::new(
             format!("BatteryDock v{}", env!("CARGO_PKG_VERSION")),
@@ -68,60 +119,25 @@ impl SystemTray {
             None,
         );
         let version_separator = PredefinedMenuItem::separator();
-        let no_devices_item = MenuItem::new("No devices connected", false, None);
-        let separator = PredefinedMenuItem::separator();
         #[cfg(target_os = "macos")]
-        let (
-            settings_label,
-            refresh_label,
-            check_updates_label,
-            reset_label,
-            restart_label,
-            quit_label,
-        ) = (
-            "Settings...",
-            "Refresh Devices",
-            "Check for Updates...",
-            "Reset Dock Position",
-            "Restart BatteryDock",
-            "Quit BatteryDock",
-        );
-        #[cfg(not(target_os = "macos"))]
-        let (
-            settings_label,
-            refresh_label,
-            check_updates_label,
-            reset_label,
-            restart_label,
-            quit_label,
-        ) = (
-            "⚙ Settings",
-            "🔄 Refresh Devices",
-            "🔎 Check for Updates...",
-            "📌 Reset Dock Position",
-            "♻ Restart BatteryDock",
-            "❌ Exit BatteryDock",
-        );
+        let no_devices_item = MenuItem::new(&labels.no_devices, false, None);
+        #[cfg(target_os = "macos")]
+        let separator = PredefinedMenuItem::separator();
 
-        let settings_item = MenuItem::new(settings_label, true, None);
-        let refresh_item = MenuItem::new(refresh_label, true, None);
-        let check_updates_item = MenuItem::new(check_updates_label, true, None);
-        let reset_item = MenuItem::new(reset_label, true, None);
-        let restart_item = MenuItem::new(restart_label, true, None);
-        let quit_item = MenuItem::new(quit_label, true, None);
+        let settings_item = MenuItem::new(&labels.settings, true, None);
+        let refresh_item = MenuItem::new(&labels.refresh, true, None);
+        let check_updates_item = MenuItem::new(&labels.check_updates, true, None);
+        let reset_item = MenuItem::new(&labels.reset, true, None);
+        let restart_item = MenuItem::new(&labels.restart, true, None);
+        let quit_item = MenuItem::new(&labels.quit, true, None);
 
         // Language quick switcher: one entry per supported locale, using each
         // language's own native name so the list stays readable in any locale.
-        // Like the entries above, the label drops its emoji on macOS.
-        #[cfg(target_os = "macos")]
-        let language_label = "Language";
-        #[cfg(not(target_os = "macos"))]
-        let language_label = "🌐 Language";
-        let language_submenu = Submenu::new(language_label, true);
+        let language_submenu = Submenu::new(&labels.language, true);
         let mut language_item_ids: Vec<(MenuId, Language)> = Vec::new();
-        for &lang in Language::ALL {
-            let item = MenuItem::new(lang.display_name(), true, None);
-            language_item_ids.push((item.id().clone(), lang));
+        for &locale in Language::ALL {
+            let item = MenuItem::new(locale.display_name(), true, None);
+            language_item_ids.push((item.id().clone(), locale));
             language_submenu.append(&item)?;
         }
 
@@ -156,19 +172,23 @@ impl SystemTray {
 
         Ok(Self {
             _tray_icon: tray_icon,
+            #[cfg(target_os = "macos")]
             menu,
+            #[cfg(target_os = "macos")]
             device_items: Vec::new(),
+            #[cfg(target_os = "macos")]
             no_devices_item,
             _version_item: version_item,
             _version_separator: version_separator,
+            #[cfg(target_os = "macos")]
             _separator: separator,
-            _settings_item: settings_item,
-            _refresh_item: refresh_item,
-            _check_updates_item: check_updates_item,
-            _reset_item: reset_item,
-            _restart_item: restart_item,
-            _quit_item: quit_item,
-            _language_submenu: language_submenu,
+            settings_item,
+            refresh_item,
+            check_updates_item,
+            reset_item,
+            restart_item,
+            quit_item,
+            language_submenu,
             language_item_ids,
             settings_item_id: settings_id,
             refresh_item_id: refresh_id,
@@ -177,6 +197,20 @@ impl SystemTray {
             restart_item_id: restart_id,
             quit_item_id: quit_id,
         })
+    }
+
+    #[allow(dead_code)]
+    pub fn set_language(&self, lang: Language) {
+        let labels = build_tray_labels(lang);
+        #[cfg(target_os = "macos")]
+        self.no_devices_item.set_text(&labels.no_devices);
+        self.settings_item.set_text(&labels.settings);
+        self.refresh_item.set_text(&labels.refresh);
+        self.check_updates_item.set_text(&labels.check_updates);
+        self.reset_item.set_text(&labels.reset);
+        self.restart_item.set_text(&labels.restart);
+        self.quit_item.set_text(&labels.quit);
+        self.language_submenu.set_text(&labels.language);
     }
 
     #[allow(dead_code)]
@@ -230,7 +264,7 @@ impl SystemTray {
                         _ => "🔋",
                     };
                     let bolt = if dev.is_charging { " ⚡" } else { "" };
-                    let label = format!("{} {} — {}%{}", emoji, dev.name, dev.percentage, bolt);
+                    let label = format!("{} {} - {}%{}", emoji, dev.name, dev.percentage, bolt);
                     let item = MenuItem::new(label, false, None);
                     let _ = self.menu.insert(&item, idx);
                     self.device_items.push(item);
