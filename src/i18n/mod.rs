@@ -39,7 +39,6 @@ pub(crate) struct Strings {
     pub display_name: &'static str,
     pub no_devices_connected: &'static str,
     pub empty_dock_text_width: f32,
-    pub header_subtitle: &'static str,
     pub heading_alert_thresholds: &'static str,
     pub low_battery_warning: &'static str,
     pub critical_battery_warning: &'static str,
@@ -67,7 +66,6 @@ pub(crate) struct Strings {
     pub auto_compact_overlap_checkbox: &'static str,
     pub macos_floating_pill_checkbox: &'static str,
     pub reset_position_button: &'static str,
-    pub connected_devices_prefix: &'static str,
     pub refresh_now_button: &'static str,
     pub no_devices_detected_label: &'static str,
     pub no_devices_connect_hint: &'static str,
@@ -96,22 +94,9 @@ pub(crate) struct Strings {
     pub context_menu_reset: &'static str,
     pub context_menu_restart: &'static str,
     pub context_menu_exit: &'static str,
-    pub dt_headset: &'static str,
-    pub dt_mouse: &'static str,
-    pub dt_keyboard: &'static str,
-    pub dt_gamepad: &'static str,
-    pub dt_vr: &'static str,
-    pub dt_wheel: &'static str,
-    pub dt_camera: &'static str,
-    pub dt_phone: &'static str,
-    pub dt_unknown: &'static str,
     pub status_charging: &'static str,
     pub status_asleep: &'static str,
     pub status_active: &'static str,
-    pub label_protocol: &'static str,
-    pub label_status: &'static str,
-    pub label_full_charge_in: &'static str,
-    pub label_est_autonomy: &'static str,
     pub time_fully_charged: &'static str,
     pub time_to_full_suffix: &'static str,
     pub time_remaining_suffix: &'static str,
@@ -120,13 +105,7 @@ pub(crate) struct Strings {
     pub label_custom_low_alert: &'static str,
     pub label_mute_alerts: &'static str,
     pub label_hide_from_dock: &'static str,
-    pub label_use_default_threshold: &'static str,
     pub tab_devices: &'static str,
-    #[allow(dead_code)]
-    pub tab_alerts: &'static str,
-    #[allow(dead_code)]
-    pub tab_customization: &'static str,
-    pub compact_mode_checkbox: &'static str,
     pub status_nominal_prefix: &'static str,
     pub status_needs_charge_prefix: &'static str,
     pub status_nominal_suffix: &'static str,
@@ -223,85 +202,88 @@ impl Language {
         }
     }
 
-    /// Queries Windows UI language; returns `(Some(lang), lang_id)` if supported or `(None, lang_id)` otherwise.
+    /// Queries the OS UI language (cached via `OnceLock`); returns `(Some(lang), lang_id)` if supported or `(None, lang_id)` otherwise.
     pub fn detect_system_language_status() -> (Option<Self>, u16) {
-        #[cfg(windows)]
-        {
-            extern "system" {
-                fn GetUserDefaultUILanguage() -> u16;
-            }
-            let lang_id = unsafe { GetUserDefaultUILanguage() };
-            (Self::from_windows_lang_id(lang_id), lang_id)
-        }
-        #[cfg(target_os = "macos")]
-        {
-            let locale = std::process::Command::new("defaults")
-                .args(["read", "-g", "AppleLocale"])
-                .output()
-                .ok()
-                .filter(|o| o.status.success())
-                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-                .filter(|s| !s.is_empty())
-                .or_else(|| std::env::var("LANG").ok())
-                .unwrap_or_default()
-                .to_ascii_lowercase();
-
-            let detected = if locale.starts_with("es") {
-                Some(Language::Spanish)
-            } else if locale.starts_with("ar") {
-                Some(Language::Arabic)
-            } else if locale.starts_with("cs") {
-                Some(Language::Czech)
-            } else if locale.starts_with("sk") {
-                Some(Language::Slovak)
-            } else if locale.starts_with("de") {
-                Some(Language::German)
-            } else if locale.starts_with("fr") {
-                Some(Language::French)
-            } else if locale.starts_with("hi") {
-                Some(Language::Hindi)
-            } else if locale.starts_with("id") {
-                Some(Language::Indonesian)
-            } else if locale.starts_with("it") {
-                Some(Language::Italian)
-            } else if locale.starts_with("ja") {
-                Some(Language::Japanese)
-            } else if locale.starts_with("ko") {
-                Some(Language::Korean)
-            } else if locale.starts_with("nl") {
-                Some(Language::Dutch)
-            } else if locale.starts_with("pl") {
-                Some(Language::Polish)
-            } else if locale.starts_with("pt") {
-                Some(Language::PortugueseBR)
-            } else if locale.starts_with("ru") {
-                Some(Language::Russian)
-            } else if locale.starts_with("sv") {
-                Some(Language::Swedish)
-            } else if locale.starts_with("tr") {
-                Some(Language::Turkish)
-            } else if locale.starts_with("uk") {
-                Some(Language::Ukrainian)
-            } else if locale.starts_with("vi") {
-                Some(Language::Vietnamese)
-            } else if locale.starts_with("zh-hant")
-                || locale.starts_with("zh_tw")
-                || locale.starts_with("zh_hk")
+        static CACHED: std::sync::OnceLock<(Option<Language>, u16)> = std::sync::OnceLock::new();
+        *CACHED.get_or_init(|| {
+            #[cfg(windows)]
             {
-                Some(Language::ChineseTraditional)
-            } else if locale.starts_with("zh") {
-                Some(Language::ChineseSimplified)
-            } else if locale.starts_with("en") {
-                Some(Language::English)
-            } else {
-                None
-            };
-            (detected, 0)
-        }
-        #[cfg(not(any(windows, target_os = "macos")))]
-        {
-            (Some(Language::English), 0x0409)
-        }
+                extern "system" {
+                    fn GetUserDefaultUILanguage() -> u16;
+                }
+                let lang_id = unsafe { GetUserDefaultUILanguage() };
+                (Self::from_windows_lang_id(lang_id), lang_id)
+            }
+            #[cfg(target_os = "macos")]
+            {
+                let locale = std::process::Command::new("defaults")
+                    .args(["read", "-g", "AppleLocale"])
+                    .output()
+                    .ok()
+                    .filter(|o| o.status.success())
+                    .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| std::env::var("LANG").ok())
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+
+                let detected = if locale.starts_with("es") {
+                    Some(Language::Spanish)
+                } else if locale.starts_with("ar") {
+                    Some(Language::Arabic)
+                } else if locale.starts_with("cs") {
+                    Some(Language::Czech)
+                } else if locale.starts_with("sk") {
+                    Some(Language::Slovak)
+                } else if locale.starts_with("de") {
+                    Some(Language::German)
+                } else if locale.starts_with("fr") {
+                    Some(Language::French)
+                } else if locale.starts_with("hi") {
+                    Some(Language::Hindi)
+                } else if locale.starts_with("id") {
+                    Some(Language::Indonesian)
+                } else if locale.starts_with("it") {
+                    Some(Language::Italian)
+                } else if locale.starts_with("ja") {
+                    Some(Language::Japanese)
+                } else if locale.starts_with("ko") {
+                    Some(Language::Korean)
+                } else if locale.starts_with("nl") {
+                    Some(Language::Dutch)
+                } else if locale.starts_with("pl") {
+                    Some(Language::Polish)
+                } else if locale.starts_with("pt") {
+                    Some(Language::PortugueseBR)
+                } else if locale.starts_with("ru") {
+                    Some(Language::Russian)
+                } else if locale.starts_with("sv") {
+                    Some(Language::Swedish)
+                } else if locale.starts_with("tr") {
+                    Some(Language::Turkish)
+                } else if locale.starts_with("uk") {
+                    Some(Language::Ukrainian)
+                } else if locale.starts_with("vi") {
+                    Some(Language::Vietnamese)
+                } else if locale.starts_with("zh-hant")
+                    || locale.starts_with("zh_tw")
+                    || locale.starts_with("zh_hk")
+                {
+                    Some(Language::ChineseTraditional)
+                } else if locale.starts_with("zh") {
+                    Some(Language::ChineseSimplified)
+                } else if locale.starts_with("en") {
+                    Some(Language::English)
+                } else {
+                    None
+                };
+                (detected, 0)
+            }
+            #[cfg(not(any(windows, target_os = "macos")))]
+            {
+                (Some(Language::English), 0x0409)
+            }
+        })
     }
 
     /// Detects Windows system UI language and selects it automatically if supported; otherwise defaults to English.
@@ -348,10 +330,6 @@ impl Language {
 
     pub fn empty_dock_text_width(&self) -> f32 {
         self.strings().empty_dock_text_width
-    }
-
-    pub fn header_subtitle(&self) -> &'static str {
-        self.strings().header_subtitle
     }
 
     pub fn heading_alert_thresholds(&self) -> &'static str {
@@ -477,11 +455,6 @@ impl Language {
         self.strings().reset_position_button
     }
 
-    #[allow(dead_code)]
-    pub fn heading_connected_devices(&self, count: usize) -> String {
-        format!("{} ({count})", self.strings().connected_devices_prefix)
-    }
-
     pub fn refresh_now_button(&self) -> &'static str {
         self.strings().refresh_now_button
     }
@@ -596,22 +569,6 @@ impl Language {
         self.strings().context_menu_exit
     }
 
-    #[allow(dead_code)]
-    pub fn device_type_name(&self, dt: &batterydock_core::DeviceType) -> &'static str {
-        let s = self.strings();
-        match dt {
-            batterydock_core::DeviceType::Headset => s.dt_headset,
-            batterydock_core::DeviceType::Mouse => s.dt_mouse,
-            batterydock_core::DeviceType::Keyboard => s.dt_keyboard,
-            batterydock_core::DeviceType::Gamepad => s.dt_gamepad,
-            batterydock_core::DeviceType::VRHeadset => s.dt_vr,
-            batterydock_core::DeviceType::Wheel => s.dt_wheel,
-            batterydock_core::DeviceType::Camera => s.dt_camera,
-            batterydock_core::DeviceType::Phone => s.dt_phone,
-            batterydock_core::DeviceType::Unknown => s.dt_unknown,
-        }
-    }
-
     pub fn status_charging(&self) -> &'static str {
         self.strings().status_charging
     }
@@ -622,26 +579,6 @@ impl Language {
 
     pub fn status_active(&self) -> &'static str {
         self.strings().status_active
-    }
-
-    #[allow(dead_code)]
-    pub fn label_protocol(&self) -> &'static str {
-        self.strings().label_protocol
-    }
-
-    #[allow(dead_code)]
-    pub fn label_status(&self) -> &'static str {
-        self.strings().label_status
-    }
-
-    #[allow(dead_code)]
-    pub fn label_estimated_time(&self, is_charging: bool) -> &'static str {
-        let s = self.strings();
-        if is_charging {
-            s.label_full_charge_in
-        } else {
-            s.label_est_autonomy
-        }
     }
 
     pub fn format_time_left(&self, minutes: u32, is_charging: bool) -> String {
@@ -686,27 +623,8 @@ impl Language {
         self.strings().label_hide_from_dock
     }
 
-    pub fn label_use_default_threshold(&self) -> &'static str {
-        self.strings().label_use_default_threshold
-    }
-
     pub fn tab_devices(&self) -> &'static str {
         self.strings().tab_devices
-    }
-
-    #[allow(dead_code)]
-    pub fn tab_alerts(&self) -> &'static str {
-        self.strings().tab_alerts
-    }
-
-    #[allow(dead_code)]
-    pub fn tab_customization(&self) -> &'static str {
-        self.strings().tab_customization
-    }
-
-    #[allow(dead_code)]
-    pub fn compact_mode_checkbox(&self) -> &'static str {
-        self.strings().compact_mode_checkbox
     }
 
     fn format_status_with_count(&self, prefix: &str, count: usize) -> String {
@@ -859,12 +777,14 @@ impl Language {
     }
 }
 
-/// Loads Windows native system fallback fonts into `egui` so every script
+/// Loads native system fallback fonts into `egui` so every script
 /// (Latin, Cyrillic, Arabic, Devanagari/Hindi, Japanese, Korean, Chinese) renders crisply
 /// with zero missing-glyph tofu boxes.
+#[allow(unused_variables)]
 pub fn configure_egui_fonts(ctx: &egui::Context, lang: Language, load_all_scripts: bool) {
     let mut fonts = egui::FontDefinitions::default();
 
+    #[cfg(any(windows, target_os = "macos"))]
     let mut try_add_font = |name: &str, candidates: &[&str]| {
         for path in candidates {
             if let Ok(bytes) = std::fs::read(path) {
@@ -879,29 +799,72 @@ pub fn configure_egui_fonts(ctx: &egui::Context, lang: Language, load_all_script
         }
     };
 
-    // Segoe UI covers Latin Extended, Cyrillic (RU/UK), Turkish, Polish, Czech, Vietnamese, Arabic
-    try_add_font("win_segoeui", &[r"C:\Windows\Fonts\segoeui.ttf"]);
+    #[cfg(windows)]
+    {
+        // Segoe UI covers Latin Extended, Cyrillic (RU/UK), Turkish, Polish, Czech, Vietnamese, Arabic
+        try_add_font("win_segoeui", &[r"C:\Windows\Fonts\segoeui.ttf"]);
 
-    if load_all_scripts || lang == Language::Hindi {
+        if load_all_scripts || lang == Language::Hindi {
+            try_add_font(
+                "win_nirmala",
+                &[r"C:\Windows\Fonts\Nirmala.ttc", r"C:\Windows\Fonts\Nirmala.ttf"],
+            );
+        }
+        if load_all_scripts || lang == Language::Japanese {
+            try_add_font(
+                "win_jp",
+                &[r"C:\Windows\Fonts\YuGothR.ttc", r"C:\Windows\Fonts\msgothic.ttc"],
+            );
+        }
+        if load_all_scripts || lang == Language::Korean {
+            try_add_font("win_kr", &[r"C:\Windows\Fonts\malgun.ttf"]);
+        }
+        if load_all_scripts || lang == Language::ChineseSimplified {
+            try_add_font("win_zh_cn", &[r"C:\Windows\Fonts\msyh.ttc"]);
+        }
+        if load_all_scripts || lang == Language::ChineseTraditional {
+            try_add_font("win_zh_tw", &[r"C:\Windows\Fonts\msjh.ttc"]);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        try_add_font("macos_sfns", &["/System/Library/Fonts/SFNS.ttf"]);
         try_add_font(
-            "win_nirmala",
-            &[r"C:\Windows\Fonts\Nirmala.ttc", r"C:\Windows\Fonts\Nirmala.ttf"],
+            "macos_arial_unicode",
+            &["/System/Library/Fonts/Supplemental/Arial Unicode.ttf"],
         );
-    }
-    if load_all_scripts || lang == Language::Japanese {
-        try_add_font(
-            "win_jp",
-            &[r"C:\Windows\Fonts\YuGothR.ttc", r"C:\Windows\Fonts\msgothic.ttc"],
-        );
-    }
-    if load_all_scripts || lang == Language::Korean {
-        try_add_font("win_kr", &[r"C:\Windows\Fonts\malgun.ttf"]);
-    }
-    if load_all_scripts || lang == Language::ChineseSimplified {
-        try_add_font("win_zh_cn", &[r"C:\Windows\Fonts\msyh.ttc"]);
-    }
-    if load_all_scripts || lang == Language::ChineseTraditional {
-        try_add_font("win_zh_tw", &[r"C:\Windows\Fonts\msjh.ttc"]);
+
+        if load_all_scripts || lang == Language::Arabic {
+            try_add_font("macos_ar", &["/System/Library/Fonts/GeezaPro.ttc"]);
+        }
+        if load_all_scripts || lang == Language::Hindi {
+            try_add_font("macos_hi", &["/System/Library/Fonts/Kohinoor.ttc"]);
+        }
+        if load_all_scripts || lang == Language::Japanese {
+            try_add_font(
+                "macos_jp",
+                &[
+                    "/System/Library/Fonts/Hiragino Sans GB.ttc",
+                    "/System/Library/Fonts/STHeiti Medium.ttc",
+                ],
+            );
+        }
+        if load_all_scripts || lang == Language::Korean {
+            try_add_font("macos_kr", &["/System/Library/Fonts/AppleSDGothicNeo.ttc"]);
+        }
+        if load_all_scripts
+            || lang == Language::ChineseSimplified
+            || lang == Language::ChineseTraditional
+        {
+            try_add_font(
+                "macos_zh",
+                &[
+                    "/System/Library/Fonts/PingFang.ttc",
+                    "/System/Library/Fonts/STHeiti Medium.ttc",
+                ],
+            );
+        }
     }
 
     ctx.set_fonts(fonts);
@@ -924,12 +887,6 @@ mod tests {
 
         assert!(en.empty_dock_text_width() > 100.0);
         assert!(es.empty_dock_text_width() > en.empty_dock_text_width());
-
-        assert_eq!(en.heading_connected_devices(2), "Connected Devices (2)");
-        assert_eq!(
-            es.heading_connected_devices(2),
-            "Dispositivos conectados (2)"
-        );
 
         assert_eq!(Language::Russian.status_nominal(0), "Всё заряжено • 0 активных устройств");
         assert_eq!(Language::Russian.status_nominal(1), "Всё заряжено • 1 активное устройство");
