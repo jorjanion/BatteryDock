@@ -3,17 +3,44 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsE
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, Mutex};
+
+static ACTIVE_INSTANCE_LOCKS: Mutex<Vec<Arc<Mutex<Option<File>>>>> = Mutex::new(Vec::new());
 
 pub struct SingleInstanceGuard {
-    _file: File,
+    file: Arc<Mutex<Option<File>>>,
     _path: PathBuf,
+}
+
+fn unlock_and_close_lock(lock: &Arc<Mutex<Option<File>>>) {
+    let file_opt = match lock.lock() {
+        Ok(mut guard) => guard.take(),
+        Err(poisoned) => poisoned.into_inner().take(),
+    };
+    if let Some(file) = file_opt {
+        unsafe {
+            libc::flock(file.as_raw_fd(), libc::LOCK_UN);
+        }
+        drop(file);
+    }
 }
 
 impl Drop for SingleInstanceGuard {
     fn drop(&mut self) {
-        unsafe {
-            libc::flock(self._file.as_raw_fd(), libc::LOCK_UN);
+        unlock_and_close_lock(&self.file);
+        if let Ok(mut list) = ACTIVE_INSTANCE_LOCKS.lock() {
+            list.retain(|entry| !Arc::ptr_eq(entry, &self.file));
         }
+    }
+}
+
+pub fn release_single_instance() {
+    let locks = match ACTIVE_INSTANCE_LOCKS.lock() {
+        Ok(mut list) => std::mem::take(&mut *list),
+        Err(poisoned) => std::mem::take(&mut *poisoned.into_inner()),
+    };
+    for lock in locks {
+        unlock_and_close_lock(&lock);
     }
 }
 
@@ -76,10 +103,15 @@ pub fn acquire_single_instance(name: &str) -> (bool, Option<SingleInstanceGuard>
     let fd = file.as_raw_fd();
     let ret = unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) };
     if ret == 0 {
+        let shared = Arc::new(Mutex::new(Some(file)));
+        match ACTIVE_INSTANCE_LOCKS.lock() {
+            Ok(mut list) => list.push(Arc::clone(&shared)),
+            Err(poisoned) => poisoned.into_inner().push(Arc::clone(&shared)),
+        }
         (
             true,
             Some(SingleInstanceGuard {
-                _file: file,
+                file: shared,
                 _path: lock_path,
             }),
         )
@@ -205,6 +237,7 @@ pub fn open_settings_and_check_updates() {
 }
 
 pub fn restart_app() {
+    release_single_instance();
     if let Ok(exe) = std::env::current_exe() {
         let _ = Command::new(exe).spawn();
     }

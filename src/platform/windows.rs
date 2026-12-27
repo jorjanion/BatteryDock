@@ -1,26 +1,62 @@
 use std::os::windows::ffi::OsStrExt;
-use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND};
+use std::path::Path;
+use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::{Arc, Mutex};
+use windows::core::{PCWSTR, PWSTR};
+use windows::Win32::Foundation::{
+    CloseHandle, GetLastError, BOOL, ERROR_ALREADY_EXISTS, ERROR_INSUFFICIENT_BUFFER, HANDLE,
+    HWND, LPARAM,
+};
 use windows::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
     HKEY_CURRENT_USER, KEY_READ, REG_SZ,
 };
-use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::System::Threading::{
+    CreateMutexW, OpenProcess, QueryFullProcessImageNameW, ReleaseMutex, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, IsWindow, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
+    EnumWindows, GetWindowTextW, GetWindowThreadProcessId, IsWindow, SetForegroundWindow,
+    ShowWindow, SW_RESTORE, SW_SHOW,
 };
 
+static ACTIVE_INSTANCE_HANDLES: Mutex<Vec<Arc<AtomicIsize>>> = Mutex::new(Vec::new());
+
 pub struct SingleInstanceGuard {
-    handle: HANDLE,
+    handle: Arc<AtomicIsize>,
+}
+
+fn close_mutex_handle(raw: isize) {
+    if raw != 0 {
+        let handle = HANDLE(raw as *mut std::ffi::c_void);
+        unsafe {
+            let _ = ReleaseMutex(handle);
+            let _ = CloseHandle(handle);
+        }
+    }
 }
 
 impl Drop for SingleInstanceGuard {
     fn drop(&mut self) {
-        if !self.handle.0.is_null() {
-            unsafe {
-                let _ = CloseHandle(self.handle);
-            }
+        let raw = self.handle.swap(0, Ordering::AcqRel);
+        close_mutex_handle(raw);
+        match ACTIVE_INSTANCE_HANDLES.lock() {
+            Ok(mut list) => list.retain(|entry| !Arc::ptr_eq(entry, &self.handle)),
+            Err(poisoned) => poisoned
+                .into_inner()
+                .retain(|entry| !Arc::ptr_eq(entry, &self.handle)),
         }
+    }
+}
+
+pub fn release_single_instance() {
+    let handles = match ACTIVE_INSTANCE_HANDLES.lock() {
+        Ok(mut list) => std::mem::take(&mut *list),
+        Err(poisoned) => std::mem::take(&mut *poisoned.into_inner()),
+    };
+    for handle in handles {
+        let raw = handle.swap(0, Ordering::AcqRel);
+        close_mutex_handle(raw);
     }
 }
 
@@ -43,7 +79,12 @@ pub fn acquire_single_instance(name: &str) -> (bool, Option<SingleInstanceGuard>
                     let _ = CloseHandle(handle);
                     (false, None)
                 } else {
-                    (true, Some(SingleInstanceGuard { handle }))
+                    let shared = Arc::new(AtomicIsize::new(handle.0 as isize));
+                    match ACTIVE_INSTANCE_HANDLES.lock() {
+                        Ok(mut list) => list.push(Arc::clone(&shared)),
+                        Err(poisoned) => poisoned.into_inner().push(Arc::clone(&shared)),
+                    }
+                    (true, Some(SingleInstanceGuard { handle: shared }))
                 }
             }
             Err(_) => (false, None),
@@ -51,6 +92,8 @@ pub fn acquire_single_instance(name: &str) -> (bool, Option<SingleInstanceGuard>
     }
 }
 
+// Keep Result<(), ()> return type for compatibility with src/ui/settings_window.rs callers.
+#[allow(clippy::result_unit_err)]
 pub fn set_autostart(enable: bool) -> Result<(), ()> {
     let subkey: Vec<u16> =
         std::ffi::OsStr::new("Software\\Microsoft\\Windows\\CurrentVersion\\Run")
@@ -140,14 +183,108 @@ pub fn open_settings_and_check_updates() {
     open_settings_with_params("--settings --check-updates");
 }
 
+fn image_path_matches_current_exe(candidate: &str, current_exe: &Path) -> bool {
+    if candidate.is_empty() {
+        return false;
+    }
+    let current_str = current_exe.to_string_lossy();
+    if candidate.eq_ignore_ascii_case(current_str.as_ref()) {
+        return true;
+    }
+    let candidate_name = Path::new(candidate).file_name();
+    let current_name = current_exe.file_name();
+    match (candidate_name, current_name) {
+        (Some(cand), Some(curr)) => cand.to_string_lossy().eq_ignore_ascii_case(&curr.to_string_lossy()),
+        _ => false,
+    }
+}
+
+fn process_matches_current_exe(pid: u32, current_exe: &Path) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    if pid == std::process::id() {
+        return true;
+    }
+    unsafe {
+        let Ok(proc_handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return false;
+        };
+        let mut buf = vec![0u16; 512];
+        let matched = loop {
+            let mut len = buf.len() as u32;
+            match QueryFullProcessImageNameW(
+                proc_handle,
+                PROCESS_NAME_WIN32,
+                PWSTR(buf.as_mut_ptr()),
+                &mut len,
+            ) {
+                Ok(()) => {
+                    let path = String::from_utf16_lossy(&buf[..len as usize]);
+                    break image_path_matches_current_exe(&path, current_exe);
+                }
+                Err(err) if err.code() == ERROR_INSUFFICIENT_BUFFER.to_hresult() && buf.len() < 32768 => {
+                    buf.resize(buf.len() * 2, 0);
+                }
+                Err(_) => break false,
+            }
+        };
+        let _ = CloseHandle(proc_handle);
+        matched
+    }
+}
+
+struct WindowSearchContext<'a> {
+    target_title: &'a [u16],
+    current_exe: &'a Path,
+    found: Option<HWND>,
+}
+
+unsafe extern "system" fn enum_settings_window_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    let ctx = &mut *(lparam.0 as *mut WindowSearchContext<'_>);
+    if !IsWindow(hwnd).as_bool() {
+        return BOOL(1);
+    }
+
+    let mut title_buf = [0u16; 32];
+    let len = GetWindowTextW(hwnd, &mut title_buf);
+    if len <= 0 || &title_buf[..len as usize] != ctx.target_title {
+        return BOOL(1);
+    }
+
+    let mut pid = 0u32;
+    GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    if process_matches_current_exe(pid, ctx.current_exe) {
+        ctx.found = Some(hwnd);
+        return BOOL(0);
+    }
+
+    BOOL(1)
+}
+
+fn find_own_settings_window() -> Option<HWND> {
+    let current_exe = std::env::current_exe().ok()?;
+    let target_title: Vec<u16> = "BatteryDock".encode_utf16().collect();
+    let mut ctx = WindowSearchContext {
+        target_title: &target_title,
+        current_exe: &current_exe,
+        found: None,
+    };
+    unsafe {
+        let _ = EnumWindows(
+            Some(enum_settings_window_proc),
+            LPARAM(&mut ctx as *mut _ as isize),
+        );
+    }
+    ctx.found
+}
+
 fn open_settings_with_params(params: &str) {
     unsafe {
-        if let Ok(existing) = FindWindowW(None, w!("BatteryDock")) {
-            if !existing.0.is_null() && IsWindow(existing).as_bool() {
-                let _ = ShowWindow(existing, SW_RESTORE);
-                let _ = SetForegroundWindow(existing);
-                return;
-            }
+        if let Some(existing) = find_own_settings_window() {
+            let _ = ShowWindow(existing, SW_RESTORE);
+            let _ = SetForegroundWindow(existing);
+            return;
         }
 
         if let Ok(exe) = std::env::current_exe() {
@@ -168,6 +305,7 @@ fn open_settings_with_params(params: &str) {
 }
 
 pub fn restart_app() {
+    release_single_instance();
     if let Ok(exe) = std::env::current_exe() {
         let exe_str = exe.to_string_lossy().to_string();
         let exe_hstring = windows::core::HSTRING::from(exe_str);
@@ -202,9 +340,12 @@ pub fn load_embedded_icon_rgba() -> Option<(Vec<u8>, u32, u32)> {
     unsafe {
         let hmod = GetModuleHandleW(None).ok()?;
         let hinst: windows::Win32::Foundation::HINSTANCE = hmod.into();
+        // Win32 MAKEINTRESOURCEW(1) requires integer value 1, not std::ptr::dangling::<u16>() (2).
+        #[allow(clippy::manual_dangling_ptr)]
+        let icon_resource = PCWSTR(1usize as *const u16);
         let handle = LoadImageW(
             Some(&hinst),
-            PCWSTR(1usize as *const u16),
+            icon_resource,
             IMAGE_ICON,
             64,
             64,
@@ -268,7 +409,7 @@ pub fn load_embedded_icon_rgba() -> Option<(Vec<u8>, u32, u32)> {
             }
 
             // Convert BGRA -> RGBA
-            for px in rgba.chunks_exact_mut(4) {
+            for px in rgba.as_chunks_mut::<4>().0 {
                 px.swap(0, 2);
             }
             Some((rgba, w, h))
@@ -282,5 +423,70 @@ pub fn load_embedded_icon_rgba() -> Option<(Vec<u8>, u32, u32)> {
         }
         let _ = DestroyIcon(hicon);
         res
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_image_path_matches_current_exe() {
+        let current = Path::new(r"C:\Program Files\BatteryDock\BatteryDock.exe");
+        assert!(image_path_matches_current_exe(
+            r"C:\Program Files\BatteryDock\BatteryDock.exe",
+            current
+        ));
+        assert!(image_path_matches_current_exe(
+            r"c:\program files\batterydock\batterydock.exe",
+            current
+        ));
+        assert!(image_path_matches_current_exe(
+            r"D:\Portable\BatteryDock.exe",
+            current
+        ));
+        assert!(!image_path_matches_current_exe(
+            r"C:\Windows\explorer.exe",
+            current
+        ));
+        assert!(!image_path_matches_current_exe(
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            current
+        ));
+        assert!(!image_path_matches_current_exe("", current));
+    }
+
+    #[test]
+    fn test_release_single_instance_prevents_double_close() {
+        let name = format!(
+            "Local\\BatteryDockReleaseTest_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let (acquired, guard) = acquire_single_instance(&name);
+        assert!(acquired);
+        assert!(guard.is_some());
+
+        // Second acquire while held must fail
+        let (acquired2, _) = acquire_single_instance(&name);
+        assert!(!acquired2);
+
+        // Explicitly release before dropping guard (mirrors restart_app)
+        release_single_instance();
+
+        // Mutex must now be immediately acquirable again
+        let (acquired3, guard3) = acquire_single_instance(&name);
+        assert!(acquired3);
+        assert!(guard3.is_some());
+
+        // Dropping original guard after release must not close the new handle
+        drop(guard);
+        let (acquired4, _) = acquire_single_instance(&name);
+        assert!(!acquired4);
+
+        drop(guard3);
     }
 }

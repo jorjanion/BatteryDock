@@ -14,6 +14,8 @@ pub mod fallback {
     pub fn acquire_single_instance(_name: &str) -> (bool, Option<SingleInstanceGuard>) {
         (true, Some(SingleInstanceGuard))
     }
+    pub fn release_single_instance() {}
+    #[allow(clippy::result_unit_err)]
     pub fn set_autostart(_enable: bool) -> Result<(), ()> {
         Ok(())
     }
@@ -22,6 +24,8 @@ pub mod fallback {
     }
     pub fn play_sound_chime() {}
     pub fn show_system_notification(_title: &str, _message: &str) {}
+    pub fn open_settings_window() {}
+    pub fn open_settings_and_check_updates() {}
     pub fn restart_app() {
         std::process::exit(0);
     }
