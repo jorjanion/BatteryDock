@@ -794,7 +794,6 @@ impl SettingsWindow {
                         .changed()
                     {
                         config.show_percentage_text = show_pct;
-                        config.compact_mode = !show_pct;
                         config.save();
                     }
                 });

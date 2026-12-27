@@ -3,8 +3,12 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+const SYSTEM_THEME_CACHE_TTL: Duration = Duration::from_secs(5);
+static SYSTEM_THEME_CACHE: OnceLock<Mutex<Option<(Instant, bool)>>> = OnceLock::new();
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DockPositionMode {
@@ -136,11 +140,9 @@ pub struct AppConfig {
     pub position_mode: DockPositionMode,
     pub custom_pos_x: f32,
     pub custom_pos_y: f32,
-    pub snap_to_taskbar: bool,
     pub start_with_windows: bool,
     pub poll_interval_secs: u64,
     pub show_percentage_text: bool,
-    pub compact_mode: bool,
     #[serde(default)]
     pub show_on_all_monitors: bool,
     #[serde(default = "default_true")]
@@ -186,11 +188,9 @@ impl Default for AppConfig {
             position_mode: DockPositionMode::TaskbarLeftOfTray,
             custom_pos_x: 0.0,
             custom_pos_y: 0.0,
-            snap_to_taskbar: true,
             start_with_windows: false,
             poll_interval_secs: 4,
             show_percentage_text: true,
-            compact_mode: false,
             show_on_all_monitors: false,
             auto_compact_when_crowded: true,
             show_floating_pill_macos: false,
@@ -213,24 +213,30 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
-    pub fn config_path() -> PathBuf {
+    fn app_data_file(filename: &str) -> PathBuf {
         if let Some(proj_dirs) = directories::ProjectDirs::from("com", "jorjanion", "BatteryDock") {
             let config_dir = proj_dirs.config_dir();
             let _ = fs::create_dir_all(config_dir);
-            config_dir.join("config.toml")
+            config_dir.join(filename)
         } else {
-            PathBuf::from("config.toml")
+            PathBuf::from(filename)
         }
     }
 
+    pub fn config_path() -> PathBuf {
+        Self::app_data_file("config.toml")
+    }
+
     pub fn history_path() -> PathBuf {
-        if let Some(proj_dirs) = directories::ProjectDirs::from("com", "jorjanion", "BatteryDock") {
-            let config_dir = proj_dirs.config_dir();
-            let _ = fs::create_dir_all(config_dir);
-            config_dir.join("history.toml")
-        } else {
-            PathBuf::from("history.toml")
-        }
+        Self::app_data_file("history.toml")
+    }
+
+    pub fn live_snapshot_path() -> PathBuf {
+        Self::app_data_file("live_snapshot.json")
+    }
+
+    pub fn refresh_signal_path() -> PathBuf {
+        Self::app_data_file("refresh.signal")
     }
 
     pub fn try_load_from_path(path: &Path) -> Option<Self> {
@@ -364,8 +370,27 @@ impl AppConfig {
     }
 }
 
-#[cfg(windows)]
+/// Detects whether the OS uses a light system theme, cached for 5 seconds so
+/// UI frames avoid spawning external commands (macOS) or querying the Registry (Windows).
 pub fn detect_windows_system_is_light() -> bool {
+    let cache = SYSTEM_THEME_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some((checked_at, is_light)) = *guard {
+            if checked_at.elapsed() < SYSTEM_THEME_CACHE_TTL {
+                return is_light;
+            }
+        }
+    }
+
+    let is_light = query_system_is_light_uncached();
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((Instant::now(), is_light));
+    }
+    is_light
+}
+
+#[cfg(windows)]
+fn query_system_is_light_uncached() -> bool {
     use std::os::windows::ffi::OsStrExt;
     use windows::core::PCWSTR;
     use windows::Win32::System::Registry::{
@@ -414,7 +439,7 @@ pub fn detect_windows_system_is_light() -> bool {
 }
 
 #[cfg(target_os = "macos")]
-pub fn detect_windows_system_is_light() -> bool {
+fn query_system_is_light_uncached() -> bool {
     std::process::Command::new("defaults")
         .args(["read", "-g", "AppleInterfaceStyle"])
         .output()
@@ -428,7 +453,7 @@ pub fn detect_windows_system_is_light() -> bool {
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-pub fn detect_windows_system_is_light() -> bool {
+fn query_system_is_light_uncached() -> bool {
     false
 }
 
@@ -615,5 +640,41 @@ mod tests {
 
         let decoded: AppConfig = toml::from_str(&toml_str).expect("deserialize");
         assert!(decoded.show_floating_pill_macos);
+    }
+
+    #[test]
+    fn test_legacy_removed_fields_deserialize_cleanly() {
+        let legacy = r#"
+low_battery_threshold = 22
+snap_to_taskbar = true
+compact_mode = true
+show_percentage_text = false
+"#;
+        let decoded: AppConfig =
+            toml::from_str(legacy).expect("Legacy TOML with removed fields must deserialize");
+        assert_eq!(decoded.low_battery_threshold, 22);
+        assert!(!decoded.show_percentage_text);
+    }
+
+    #[test]
+    fn test_app_data_helper_paths_have_expected_filenames() {
+        assert_eq!(
+            AppConfig::live_snapshot_path().file_name().and_then(|n| n.to_str()),
+            Some("live_snapshot.json")
+        );
+        assert_eq!(
+            AppConfig::refresh_signal_path().file_name().and_then(|n| n.to_str()),
+            Some("refresh.signal")
+        );
+    }
+
+    #[test]
+    fn test_system_theme_cache_populates_and_returns_consistent_value() {
+        let first = detect_windows_system_is_light();
+        let second = detect_windows_system_is_light();
+        assert_eq!(first, second);
+        let cache = SYSTEM_THEME_CACHE.get().expect("cache must be initialized");
+        let guard = cache.lock().expect("cache lock");
+        assert!(guard.is_some());
     }
 }
