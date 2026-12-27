@@ -146,6 +146,7 @@ impl DockOverlay {
         (summary_w, PillCompactLevel::CompactSummary)
     }
 
+    #[cfg(test)]
     pub fn render(
         &mut self,
         ctx: &egui::Context,
@@ -191,6 +192,7 @@ impl DockOverlay {
         );
     }
 
+    #[cfg(test)]
     pub fn render_secondary(
         &mut self,
         ctx: &egui::Context,
@@ -236,6 +238,7 @@ impl DockOverlay {
         );
     }
 
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub fn render_with_context_menu(
         &mut self,

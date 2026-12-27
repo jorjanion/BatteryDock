@@ -369,29 +369,6 @@ impl DevicePainter {
         paint_sdf_icon(painter, rect, IconKind::from(device_type), color);
     }
 
-    /// Draws a modern, rounded battery bar with percentage fill and charging icon
-    #[allow(dead_code)]
-    pub fn paint_battery_meter(
-        painter: &egui::Painter,
-        rect: Rect,
-        percentage: u8,
-        is_charging: bool,
-        low_threshold: u8,
-        crit_threshold: u8,
-        pulse_alpha: f32,
-    ) {
-        Self::paint_battery_meter_themed(
-            painter,
-            rect,
-            percentage,
-            is_charging,
-            low_threshold,
-            crit_threshold,
-            pulse_alpha,
-            false,
-        );
-    }
-
     /// Returns the unified semantic battery level color used across both the dock pill and the main window.
     pub fn battery_level_color(
         percentage: u8,
