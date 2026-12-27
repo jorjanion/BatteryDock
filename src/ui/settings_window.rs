@@ -810,7 +810,7 @@ impl SettingsWindow {
                                             if ui
                                                 .checkbox(
                                                     &mut use_custom_crit,
-                                                    lang.critical_battery_warning(),
+                                                    lang.label_custom_critical_alert(),
                                                 )
                                                 .changed()
                                             {
@@ -880,10 +880,20 @@ impl SettingsWindow {
                     }
                 }
 
-                if config.device_configs.values().any(|c| c.hidden) {
+                let hidden_count = config.device_configs.values().filter(|c| c.hidden).count();
+                if hidden_count > 0 {
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
-                        if ui.button("Restore hidden devices").clicked() {
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{}: {}",
+                                lang.hidden_devices_label(),
+                                hidden_count
+                            ))
+                            .size(11.5)
+                            .weak(),
+                        );
+                        if ui.button(lang.show_all_hidden_devices_button()).clicked() {
                             for dev_cfg in config.device_configs.values_mut() {
                                 dev_cfg.hidden = false;
                             }
@@ -1510,7 +1520,7 @@ impl SettingsWindow {
 
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
-                        ui.label("Polling interval:");
+                        ui.label(format!("{}:", lang.poll_interval_label()));
                         let mut poll_secs = config.poll_interval_secs.clamp(2, 60);
                         let slider_resp =
                             ui.add(egui::Slider::new(&mut poll_secs, 2..=60).suffix("s"));

@@ -624,6 +624,11 @@ impl eframe::App for BatteryDockApp {
                     if self.config.language != self.last_language {
                         self.last_language = self.config.language;
                         i18n::configure_egui_fonts(ctx, self.config.language, false);
+                        if let Some(tray) = &self._tray {
+                            tray.set_language(self.config.language);
+                        }
+                        #[cfg(target_os = "macos")]
+                        ui::tray::update_macos_tray_language(self.config.language);
                     }
                 }
             }

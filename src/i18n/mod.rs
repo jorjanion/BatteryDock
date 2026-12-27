@@ -400,22 +400,18 @@ impl Language {
             .replace("{time}", &time)
     }
 
-    #[allow(dead_code)]
     pub fn poll_interval_label(&self) -> &'static str {
         self.strings().poll_interval_label
     }
 
-    #[allow(dead_code)]
     pub fn label_custom_critical_alert(&self) -> &'static str {
         self.strings().label_custom_critical_alert
     }
 
-    #[allow(dead_code)]
     pub fn hidden_devices_label(&self) -> &'static str {
         self.strings().hidden_devices_label
     }
 
-    #[allow(dead_code)]
     pub fn show_all_hidden_devices_button(&self) -> &'static str {
         self.strings().show_all_hidden_devices_button
     }

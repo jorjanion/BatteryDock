@@ -199,7 +199,6 @@ impl SystemTray {
         })
     }
 
-    #[allow(dead_code)]
     pub fn set_language(&self, lang: Language) {
         let labels = build_tray_labels(lang);
         #[cfg(target_os = "macos")]
@@ -327,6 +326,24 @@ mod macos_tray_bridge {
             });
         }
     }
+    pub fn set_language(lang: crate::i18n::Language) {
+        let is_main = unsafe { pthread_main_np() != 0 };
+        if is_main {
+            MACOS_TRAY.with(|cell| {
+                if let Some(t) = cell.borrow().as_ref() {
+                    t.set_language(lang);
+                }
+            });
+        } else {
+            dispatch2::DispatchQueue::main().exec_async(move || {
+                MACOS_TRAY.with(|cell| {
+                    if let Some(t) = cell.borrow().as_ref() {
+                        t.set_language(lang);
+                    }
+                });
+            });
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -337,4 +354,9 @@ pub fn register_macos_tray(tray: SystemTray) {
 #[cfg(target_os = "macos")]
 pub fn update_macos_tray(devices: Vec<DeviceBattery>, show_percentage_text: bool) {
     macos_tray_bridge::update(devices, show_percentage_text);
+}
+
+#[cfg(target_os = "macos")]
+pub fn update_macos_tray_language(lang: Language) {
+    macos_tray_bridge::set_language(lang);
 }
