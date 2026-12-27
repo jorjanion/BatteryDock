@@ -1,0 +1,883 @@
+use super::geometry::{
+    TaskbarGeometry, RECT,
+};
+#[cfg(windows)]
+use super::geometry::{find_secondary_taskbar_for_monitor, get_monitor_rect_and_scale};
+use crate::config::DockPositionMode;
+#[cfg(windows)]
+use std::ffi::c_void;
+
+#[cfg(windows)]
+use windows::core::{w, PWSTR};
+#[cfg(windows)]
+use windows::Win32::Foundation::{CloseHandle, COLORREF, HWND};
+#[cfg(windows)]
+use windows::Win32::Graphics::Dwm::{
+    DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
+};
+#[cfg(windows)]
+use windows::Win32::Graphics::Gdi::{
+    MonitorFromRect, MonitorFromWindow, HMONITOR, MONITOR_DEFAULTTONEAREST,
+    MONITOR_DEFAULTTOPRIMARY,
+};
+#[cfg(windows)]
+use windows::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+};
+#[cfg(windows)]
+use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_RUNNING_D3D_FULL_SCREEN};
+#[cfg(windows)]
+use windows::Win32::UI::WindowsAndMessaging::{
+    FindWindowW, GetClassNameW, GetDesktopWindow, GetForegroundWindow, GetLayeredWindowAttributes,
+    GetShellWindow, GetTopWindow, GetWindow, GetWindowLongW, GetWindowRect,
+    GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, GWL_EXSTYLE, GW_HWNDNEXT,
+    GW_HWNDPREV, LWA_ALPHA, WS_EX_LAYERED, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CandidateWindowRect {
+    pub rect: RECT,
+    pub is_menu_or_tooltip: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct MonitorVisibilityInput {
+    pub monitor_rect: RECT,
+    pub taskbar_rect: Option<RECT>,
+    pub taskbar_visible: bool,
+    pub taskbar_cloaked: bool,
+    pub require_taskbar_window: bool,
+    pub windows_above_taskbar: Vec<CandidateWindowRect>,
+    pub quns_d3d_fullscreen: bool,
+    pub dock_rect: RECT,
+}
+
+#[inline]
+fn rect_intersection(a: RECT, b: RECT) -> Option<RECT> {
+    let left = a.left.max(b.left);
+    let top = a.top.max(b.top);
+    let right = a.right.min(b.right);
+    let bottom = a.bottom.min(b.bottom);
+    if right > left && bottom > top {
+        Some(RECT {
+            left,
+            top,
+            right,
+            bottom,
+        })
+    } else {
+        None
+    }
+}
+
+#[inline]
+fn rect_covers_monitor(win: RECT, monitor: RECT) -> bool {
+    const TOL: i32 = 2;
+    win.left <= monitor.left + TOL
+        && win.top <= monitor.top + TOL
+        && win.right >= monitor.right - TOL
+        && win.bottom >= monitor.bottom - TOL
+}
+
+/// Pure, testable visibility evaluator:
+/// Returns `true` when BatteryDock should be VISIBLE (taskbar visible and unobstructed),
+/// and `false` when it should be HIDDEN (taskbar hidden/auto-hid/obscured or fullscreen app active).
+pub fn evaluate_dock_should_be_visible(input: &MonitorVisibilityInput) -> bool {
+    if input.quns_d3d_fullscreen {
+        return false;
+    }
+
+    if let Some(tb) = input.taskbar_rect {
+        if !input.taskbar_visible || input.taskbar_cloaked {
+            return false;
+        }
+
+        // Auto-hide taskbars stay "visible" in Win32 while sliding off-screen to a 1-2px edge sliver.
+        let Some(tb_vis) = rect_intersection(tb, input.monitor_rect) else {
+            return false;
+        };
+        let tb_vis_w = tb_vis.right - tb_vis.left;
+        let tb_vis_h = tb_vis.bottom - tb_vis.top;
+        if tb_vis_w < 16 || tb_vis_h < 16 {
+            return false;
+        }
+
+        let dock_w = (input.dock_rect.right - input.dock_rect.left).max(0);
+        let dock_h = (input.dock_rect.bottom - input.dock_rect.top).max(0);
+        let dock_area = dock_w as i64 * dock_h as i64;
+
+        for w in &input.windows_above_taskbar {
+            if w.is_menu_or_tooltip {
+                continue;
+            }
+            if rect_covers_monitor(w.rect, input.monitor_rect) {
+                return false;
+            }
+            if let Some(occ) = rect_intersection(w.rect, tb_vis) {
+                let occ_w = occ.right - occ.left;
+                let occ_h = occ.bottom - occ.top;
+                // Covers >=50% of taskbar width and essentially full taskbar height
+                if occ_w * 2 >= tb_vis_w && occ_h >= (tb_vis_h - 4).max(12) {
+                    return false;
+                }
+                // Covers >=75% of the dock pill while overlapping most of taskbar thickness
+                if dock_area > 0 {
+                    if let Some(dock_occ) = rect_intersection(w.rect, input.dock_rect) {
+                        let dock_occ_area = (dock_occ.right - dock_occ.left) as i64
+                            * (dock_occ.bottom - dock_occ.top) as i64;
+                        if dock_occ_area * 4 >= dock_area * 3 && occ_h * 2 >= tb_vis_h {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+
+        true
+    } else {
+        if input.require_taskbar_window {
+            return false;
+        }
+
+        // Custom mode on a monitor where Windows secondary taskbar is disabled:
+        // hide only when a non-menu window covers that monitor fullscreen or covers the dock rect.
+        let dock_w = (input.dock_rect.right - input.dock_rect.left).max(0);
+        let dock_h = (input.dock_rect.bottom - input.dock_rect.top).max(0);
+        let dock_area = dock_w as i64 * dock_h as i64;
+
+        for w in &input.windows_above_taskbar {
+            if w.is_menu_or_tooltip {
+                continue;
+            }
+            if rect_covers_monitor(w.rect, input.monitor_rect) {
+                return false;
+            }
+            if dock_area > 0 {
+                if let Some(dock_occ) = rect_intersection(w.rect, input.dock_rect) {
+                    let dock_occ_area = (dock_occ.right - dock_occ.left) as i64
+                        * (dock_occ.bottom - dock_occ.top) as i64;
+                    if dock_occ_area * 4 >= dock_area * 3 {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    }
+}
+
+
+#[cfg(windows)]
+pub(super) unsafe fn get_window_class_lower(hwnd: HWND) -> String {
+    let mut buf = [0u16; 96];
+    let len = GetClassNameW(hwnd, &mut buf);
+    if len <= 0 {
+        String::new()
+    } else {
+        String::from_utf16_lossy(&buf[..len as usize]).to_ascii_lowercase()
+    }
+}
+
+#[cfg(windows)]
+unsafe fn get_process_exe_lower(pid: u32) -> Option<String> {
+    let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+        return None;
+    };
+    let mut buf = [0u16; 512];
+    let mut size = buf.len() as u32;
+    let res = QueryFullProcessImageNameW(
+        handle,
+        PROCESS_NAME_WIN32,
+        PWSTR(buf.as_mut_ptr()),
+        &mut size,
+    );
+    let _ = CloseHandle(handle);
+    if res.is_ok() && size > 0 {
+        let full = String::from_utf16_lossy(&buf[..size as usize]);
+        let exe = full.rsplit('\\').next().unwrap_or(&full);
+        Some(exe.to_ascii_lowercase())
+    } else {
+        None
+    }
+}
+
+#[cfg(windows)]
+unsafe fn is_window_cloaked(hwnd: HWND) -> bool {
+    let mut cloaked: u32 = 0;
+    let hr = DwmGetWindowAttribute(
+        hwnd,
+        DWMWA_CLOAKED,
+        &mut cloaked as *mut u32 as *mut c_void,
+        std::mem::size_of::<u32>() as u32,
+    );
+    hr.is_ok() && cloaked != 0
+}
+
+#[cfg(windows)]
+unsafe fn get_effective_window_rect(hwnd: HWND) -> Option<RECT> {
+    let mut ext = RECT::default();
+    if DwmGetWindowAttribute(
+        hwnd,
+        DWMWA_EXTENDED_FRAME_BOUNDS,
+        &mut ext as *mut RECT as *mut c_void,
+        std::mem::size_of::<RECT>() as u32,
+    )
+    .is_ok()
+        && ext.right > ext.left
+        && ext.bottom > ext.top
+    {
+        return Some(ext);
+    }
+
+    let mut wr = RECT::default();
+    if GetWindowRect(hwnd, &mut wr).is_ok() && wr.right > wr.left && wr.bottom > wr.top {
+        Some(wr)
+    } else {
+        None
+    }
+}
+
+#[allow(dead_code)]
+unsafe fn is_shell_desktop_or_overlay_class(class_lower: &str) -> bool {
+    matches!(
+        class_lower,
+        "progman"
+            | "workerw"
+            | "#32769"
+            | "shell_traywnd"
+            | "shell_secondarytraywnd"
+            | "sysshadow"
+            | "tooltips_class32"
+            | "notifyiconoverflowwindow"
+            | "toplevelwindowforoverflowxamlisland"
+            | "xamlexplorerhostislandwindow"
+            | "xamlexplorerhostislandwindow_wasdk"
+            | "taskswitcherwnd"
+            | "multitaskingviewframe"
+            | "controlcenterwindow"
+            | "shell_inputswitchtoplevelwindow"
+            | "wnd_startfeed"
+            | "traynotifywnd"
+            | "tasklistthumbnailwnd"
+            | "foregroundstaging"
+            | "thumbnaildevicehelperwnd"
+            | "systemtray_main"
+            | "windows.ui.core.corewindow"
+            | "applicationmanager_desktopshellwindow"
+            | "edgeuiinputtopwndclass"
+            | "dummydwmlistenerwindow"
+            | "winit thread event target"
+            | "tray_icon_app"
+            | "cef-osc-widget"
+    )
+}
+
+pub fn is_shell_flyout_exe_and_class(exe_lower: Option<&str>, class_lower: &str) -> bool {
+    let Some(exe) = exe_lower else {
+        return false;
+    };
+    if matches!(
+        exe,
+        "startmenuexperiencehost.exe"
+            | "searchhost.exe"
+            | "searchapp.exe"
+            | "shellexperiencehost.exe"
+            | "shellhost.exe"
+            | "searchui.exe"
+            | "textinputhost.exe"
+            | "widgets.exe"
+            | "widgetservice.exe"
+            | "microsoftstartfeedprovider.exe"
+    ) {
+        return true;
+    }
+    if exe == "explorer.exe" {
+        return matches!(
+            class_lower,
+            "windows.ui.core.corewindow"
+                | "xamlexplorerhostislandwindow"
+                | "xamlexplorerhostislandwindow_wasdk"
+                | "taskswitcherwnd"
+                | "multitaskingviewframe"
+                | "controlcenterwindow"
+                | "shell_inputswitchtoplevelwindow"
+        );
+    }
+    false
+}
+
+#[cfg(windows)]
+unsafe fn is_shell_flyout_window(pid: u32, class_lower: &str) -> bool {
+    let exe = get_process_exe_lower(pid);
+    is_shell_flyout_exe_and_class(exe.as_deref(), class_lower)
+}
+
+#[cfg(windows)]
+unsafe fn is_window_zero_alpha(hwnd: HWND, ex_style: u32) -> bool {
+    if (ex_style & WS_EX_LAYERED.0) == 0 {
+        return false;
+    }
+    let mut cr = COLORREF(0);
+    let mut alpha = 255u8;
+    let mut flags = Default::default();
+    GetLayeredWindowAttributes(hwnd, Some(&mut cr), Some(&mut alpha), Some(&mut flags)).is_ok()
+        && (flags.0 & LWA_ALPHA.0 != 0)
+        && alpha == 0
+}
+
+
+impl TaskbarGeometry {
+    /// Checks whether the taskbar on the dock's target monitor is actually visible and unobstructed.
+    #[cfg(windows)]
+    pub fn should_dock_be_visible(
+        mode: DockPositionMode,
+        dock_phys_rect: RECT,
+        our_pid: u32,
+    ) -> bool {
+        unsafe {
+            let (target_monitor, tb_hwnd, require_taskbar_window) = match mode {
+                DockPositionMode::Custom => {
+                    let hmon = MonitorFromRect(&dock_phys_rect, MONITOR_DEFAULTTONEAREST);
+                    let mut tb = HWND(std::ptr::null_mut());
+                    if let Ok(primary_tb) = FindWindowW(w!("Shell_TrayWnd"), None) {
+                        if !primary_tb.0.is_null()
+                            && MonitorFromWindow(primary_tb, MONITOR_DEFAULTTOPRIMARY) == hmon
+                        {
+                            tb = primary_tb;
+                        }
+                    }
+                    if tb.0.is_null() {
+                        tb = find_secondary_taskbar_for_monitor(hmon);
+                    }
+                    (hmon, tb, false)
+                }
+                _ => {
+                    let Ok(primary_tb) = FindWindowW(w!("Shell_TrayWnd"), None) else {
+                        return false;
+                    };
+                    if primary_tb.0.is_null() || !IsWindow(primary_tb).as_bool() {
+                        return false;
+                    }
+                    let hmon = MonitorFromWindow(primary_tb, MONITOR_DEFAULTTOPRIMARY);
+                    (hmon, primary_tb, true)
+                }
+            };
+            Self::should_dock_be_visible_for_target(
+                target_monitor,
+                tb_hwnd,
+                require_taskbar_window,
+                true,
+                dock_phys_rect,
+                our_pid,
+            )
+        }
+    }
+
+    /// Checks whether a secondary monitor's taskbar and dock pill are visible and unobstructed.
+    /// Unlike `should_dock_be_visible`, this checks the monitor containing `dock_phys_rect`
+    /// rather than the primary monitor's `Shell_TrayWnd` or global D3D fullscreen state.
+    #[cfg(windows)]
+    pub fn should_secondary_dock_be_visible(dock_phys_rect: RECT, our_pid: u32) -> bool {
+        unsafe {
+            let hmon = MonitorFromRect(&dock_phys_rect, MONITOR_DEFAULTTONEAREST);
+            let tb = find_secondary_taskbar_for_monitor(hmon);
+            Self::should_dock_be_visible_for_target(
+                hmon,
+                tb,
+                true,
+                false,
+                dock_phys_rect,
+                our_pid,
+            )
+        }
+    }
+
+    #[cfg(windows)]
+    unsafe fn should_dock_be_visible_for_target(
+        target_monitor: HMONITOR,
+        tb_hwnd: HWND,
+        require_taskbar_window: bool,
+        check_global_d3d_fullscreen: bool,
+        dock_phys_rect: RECT,
+        our_pid: u32,
+    ) -> bool {
+
+            let (monitor_rect, _) = get_monitor_rect_and_scale(target_monitor);
+
+            let (taskbar_rect, taskbar_visible, taskbar_cloaked) =
+                if !tb_hwnd.0.is_null() && IsWindow(tb_hwnd).as_bool() {
+                    let mut r = RECT::default();
+                    let rect_opt = if GetWindowRect(tb_hwnd, &mut r).is_ok() {
+                        Some(r)
+                    } else {
+                        None
+                    };
+                    let tb_ex = GetWindowLongW(tb_hwnd, GWL_EXSTYLE) as u32;
+                    let tb_vis =
+                        IsWindowVisible(tb_hwnd).as_bool() && !is_window_zero_alpha(tb_hwnd, tb_ex);
+                    (rect_opt, tb_vis, is_window_cloaked(tb_hwnd))
+                } else {
+                    (None, false, false)
+                };
+
+            // Quick bailout if taskbar itself is absent/hidden/auto-hid
+            if require_taskbar_window {
+                let Some(tb_r) = taskbar_rect else {
+                    return false;
+                };
+                if !taskbar_visible || taskbar_cloaked {
+                    return false;
+                }
+                if let Some(vis) = rect_intersection(tb_r, monitor_rect) {
+                    if (vis.right - vis.left) < 16 || (vis.bottom - vis.top) < 16 {
+                        return false;
+                    }
+                } else {
+                    return false;
+                }
+            }
+
+            // Check if an active fullscreen app (YouTube/video player, web browser, borderless game, or F11 window)
+            // is active on target_monitor. Web browsers and video players do NOT trigger QUNS_RUNNING_D3D_FULL_SCREEN.
+            let mut is_fullscreen_app_active = false;
+            let mut fg_is_desktop_or_taskbar = false;
+
+            let fg = GetForegroundWindow();
+            if !fg.0.is_null() {
+                let fg_class = get_window_class_lower(fg);
+                fg_is_desktop_or_taskbar = matches!(
+                    fg_class.as_str(),
+                    "progman" | "workerw" | "shell_traywnd" | "shell_secondarytraywnd"
+                );
+                if fg != GetDesktopWindow()
+                    && fg != GetShellWindow()
+                    && MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST) == target_monitor
+                {
+                    let mut fg_pid = 0u32;
+                    GetWindowThreadProcessId(fg, Some(&mut fg_pid));
+                    if fg_pid != 0
+                        && fg_pid != our_pid
+                        && !is_shell_desktop_or_overlay_class(&fg_class)
+                        && !is_shell_flyout_window(fg_pid, &fg_class)
+                        && !is_window_cloaked(fg)
+                    {
+                        if let Some(fg_rect) = get_effective_window_rect(fg) {
+                            if rect_covers_monitor(fg_rect, monitor_rect) {
+                                is_fullscreen_app_active = true;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if check_global_d3d_fullscreen
+                && !is_fullscreen_app_active
+                && !fg_is_desktop_or_taskbar
+            {
+                if let Ok(state) = SHQueryUserNotificationState() {
+                    if state == QUNS_RUNNING_D3D_FULL_SCREEN {
+                        is_fullscreen_app_active = true;
+                    }
+                }
+            }
+
+            // Also check top-level windows for multi-monitor or background fullscreen videos/apps on target_monitor
+            if !is_fullscreen_app_active {
+                let mut cur = GetTopWindow(None).unwrap_or(HWND(std::ptr::null_mut()));
+                let mut steps = 0usize;
+                while !cur.0.is_null() && steps < 64 {
+                    steps += 1;
+                    // Windows below this monitor's taskbar in Z-order (e.g. after Win+D) cannot cover it
+                    if !tb_hwnd.0.is_null() && cur == tb_hwnd {
+                        break;
+                    }
+                    let next = GetWindow(cur, GW_HWNDNEXT).unwrap_or(HWND(std::ptr::null_mut()));
+                    if IsWindowVisible(cur).as_bool() && !IsIconic(cur).as_bool() {
+                        let mut pid = 0u32;
+                        GetWindowThreadProcessId(cur, Some(&mut pid));
+                        if pid != 0 && pid != our_pid {
+                            let ex_style = GetWindowLongW(cur, GWL_EXSTYLE) as u32;
+                            let is_clickthrough = (ex_style & WS_EX_LAYERED.0 != 0)
+                                && (ex_style & WS_EX_TRANSPARENT.0 != 0);
+                            if !is_clickthrough && !is_window_zero_alpha(cur, ex_style) {
+                                let class = get_window_class_lower(cur);
+                                if !is_shell_desktop_or_overlay_class(&class)
+                                    && !is_shell_flyout_window(pid, &class)
+                                    && !is_window_cloaked(cur)
+                                    && MonitorFromWindow(cur, MONITOR_DEFAULTTONEAREST)
+                                        == target_monitor
+                                {
+                                    if let Some(rect) = get_effective_window_rect(cur) {
+                                        if rect_covers_monitor(rect, monitor_rect) {
+                                            is_fullscreen_app_active = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    cur = next;
+                }
+            }
+
+            if is_fullscreen_app_active {
+                return false;
+            }
+
+            // Collect windows above the taskbar in Z-order
+            let mut windows_above = Vec::new();
+            if !tb_hwnd.0.is_null() && IsWindow(tb_hwnd).as_bool() {
+                // When we have a live taskbar window, walk strictly UPWARDS from tb_hwnd using GW_HWNDPREV.
+                // Every window in tb_hwnd's PREV chain is physically above the taskbar, avoiding leaks
+                // into non-topmost background apps (like overlays, browsers, or games).
+                let mut cur = GetWindow(tb_hwnd, GW_HWNDPREV).unwrap_or(HWND(std::ptr::null_mut()));
+                let mut steps = 0usize;
+                while !cur.0.is_null() && steps < 256 {
+                    steps += 1;
+                    let next = GetWindow(cur, GW_HWNDPREV).unwrap_or(HWND(std::ptr::null_mut()));
+
+                    if IsWindowVisible(cur).as_bool() && !IsIconic(cur).as_bool() {
+                        let mut pid = 0u32;
+                        GetWindowThreadProcessId(cur, Some(&mut pid));
+                        if pid != 0 && pid != our_pid {
+                            let ex_style = GetWindowLongW(cur, GWL_EXSTYLE) as u32;
+                            let is_clickthrough = (ex_style & WS_EX_LAYERED.0 != 0)
+                                && (ex_style & WS_EX_TRANSPARENT.0 != 0);
+                            let is_zero_alpha = !is_clickthrough && is_window_zero_alpha(cur, ex_style);
+
+                            if !is_clickthrough && !is_zero_alpha {
+                                let class = get_window_class_lower(cur);
+                                if !is_shell_desktop_or_overlay_class(&class) && !is_window_cloaked(cur)
+                                {
+                                    if let Some(rect) = get_effective_window_rect(cur) {
+                                        if rect_intersection(rect, monitor_rect).is_some()
+                                            && (rect.right - rect.left) >= 16
+                                            && (rect.bottom - rect.top) >= 16
+                                        {
+                                            let might_occlude = rect_covers_monitor(rect, monitor_rect)
+                                                || taskbar_rect
+                                                    .and_then(|tb_r| rect_intersection(rect, tb_r))
+                                                    .is_some();
+                                            let skip_flyout =
+                                                might_occlude && is_shell_flyout_window(pid, &class);
+                                            if !skip_flyout {
+                                                windows_above.push(CandidateWindowRect {
+                                                    rect,
+                                                    is_menu_or_tooltip: class == "#32768",
+                                                });
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    cur = next;
+                }
+            } else {
+                // Secondary monitor without taskbar: walk downwards from top window within TOPMOST band only
+                let mut cur = GetTopWindow(None).unwrap_or(HWND(std::ptr::null_mut()));
+                let mut steps = 0usize;
+                while !cur.0.is_null() && steps < 256 {
+                    steps += 1;
+                    let next = GetWindow(cur, GW_HWNDNEXT).unwrap_or(HWND(std::ptr::null_mut()));
+                    let ex_style = GetWindowLongW(cur, GWL_EXSTYLE) as u32;
+                    if (ex_style & WS_EX_TOPMOST.0) == 0 {
+                        // Cease scan when leaving the topmost band
+                        break;
+                    }
+
+                    if IsWindowVisible(cur).as_bool() && !IsIconic(cur).as_bool() {
+                        let mut pid = 0u32;
+                        GetWindowThreadProcessId(cur, Some(&mut pid));
+                        if pid != 0 && pid != our_pid {
+                            let is_clickthrough = (ex_style & WS_EX_LAYERED.0 != 0)
+                                && (ex_style & WS_EX_TRANSPARENT.0 != 0);
+                            let is_zero_alpha = !is_clickthrough && is_window_zero_alpha(cur, ex_style);
+
+                            if !is_clickthrough && !is_zero_alpha {
+                                let class = get_window_class_lower(cur);
+                                if !is_shell_desktop_or_overlay_class(&class) && !is_window_cloaked(cur)
+                                {
+                                    if let Some(rect) = get_effective_window_rect(cur) {
+                                        if rect_intersection(rect, monitor_rect).is_some()
+                                            && (rect.right - rect.left) >= 16
+                                            && (rect.bottom - rect.top) >= 16
+                                        {
+                                            let might_occlude = rect_covers_monitor(rect, monitor_rect)
+                                                || rect_intersection(rect, dock_phys_rect).is_some();
+                                            let skip_flyout =
+                                                might_occlude && is_shell_flyout_window(pid, &class);
+                                            if !skip_flyout {
+                                                windows_above.push(CandidateWindowRect {
+                                                    rect,
+                                                    is_menu_or_tooltip: class == "#32768",
+                                                });
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    cur = next;
+                }
+            }
+
+            let input = MonitorVisibilityInput {
+                monitor_rect,
+                taskbar_rect,
+                taskbar_visible,
+                taskbar_cloaked,
+                require_taskbar_window,
+                windows_above_taskbar: windows_above,
+                quns_d3d_fullscreen: is_fullscreen_app_active,
+                dock_rect: dock_phys_rect,
+            };
+
+            evaluate_dock_should_be_visible(&input)
+    }
+
+    #[cfg(not(windows))]
+    pub fn should_dock_be_visible(
+        _mode: DockPositionMode,
+        _dock_phys_rect: RECT,
+        _our_pid: u32,
+    ) -> bool {
+        true
+    }
+
+    #[cfg(not(windows))]
+    pub fn should_secondary_dock_be_visible(_dock_phys_rect: RECT, _our_pid: u32) -> bool {
+        true
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect(l: i32, t: i32, r: i32, b: i32) -> RECT {
+        RECT {
+            left: l,
+            top: t,
+            right: r,
+            bottom: b,
+        }
+    }
+
+    fn base_primary_input() -> MonitorVisibilityInput {
+        MonitorVisibilityInput {
+            monitor_rect: rect(0, 0, 2560, 1440),
+            taskbar_rect: Some(rect(0, 1392, 2560, 1440)),
+            taskbar_visible: true,
+            taskbar_cloaked: false,
+            require_taskbar_window: true,
+            windows_above_taskbar: vec![],
+            quns_d3d_fullscreen: false,
+            dock_rect: rect(2100, 1400, 2240, 1432),
+        }
+    }
+
+
+    #[test]
+    fn test_visibility_normal_desktop_and_maximized_window() {
+        let mut input = base_primary_input();
+        assert!(evaluate_dock_should_be_visible(&input));
+
+        // Maximized window stops at work area top (1392), zero overlap with taskbar
+        input.windows_above_taskbar.push(CandidateWindowRect {
+            rect: rect(0, 0, 2560, 1392),
+            is_menu_or_tooltip: false,
+        });
+        assert!(evaluate_dock_should_be_visible(&input));
+    }
+
+    #[test]
+    fn test_visibility_hidden_on_fullscreen_video_or_game() {
+        let mut input = base_primary_input();
+        // Fullscreen YouTube / borderless game covers all 4 edges of monitor
+        input.windows_above_taskbar.push(CandidateWindowRect {
+            rect: rect(0, 0, 2560, 1440),
+            is_menu_or_tooltip: false,
+        });
+        assert!(!evaluate_dock_should_be_visible(&input));
+
+        // D3D exclusive fullscreen flag
+        let mut input2 = base_primary_input();
+        input2.quns_d3d_fullscreen = true;
+        assert!(!evaluate_dock_should_be_visible(&input2));
+    }
+
+    #[test]
+    fn test_rect_covers_monitor_fullscreen_vs_maximized() {
+        let mon = rect(0, 0, 2560, 1440);
+        // Fullscreen exact
+        assert!(rect_covers_monitor(rect(0, 0, 2560, 1440), mon));
+        // Fullscreen slightly extended (-1, -1, 2561, 1441)
+        assert!(rect_covers_monitor(rect(-1, -1, 2561, 1441), mon));
+        // Fullscreen 1px margin inside
+        assert!(rect_covers_monitor(rect(1, 1, 2559, 1439), mon));
+
+        // Maximized with bottom taskbar (48px)
+        assert!(!rect_covers_monitor(rect(0, 0, 2560, 1392), mon));
+        // Maximized with left taskbar
+        assert!(!rect_covers_monitor(rect(60, 0, 2560, 1440), mon));
+        // Centered flyout / Search dialog
+        assert!(!rect_covers_monitor(rect(736, 120, 1824, 1392), mon));
+    }
+
+    #[test]
+    fn test_overlay_and_shell_classification_includes_nvidia() {
+        unsafe {
+            assert!(is_shell_desktop_or_overlay_class("cef-osc-widget"));
+            assert!(is_shell_desktop_or_overlay_class("shell_traywnd"));
+            assert!(is_shell_desktop_or_overlay_class("progman"));
+            assert!(!is_shell_desktop_or_overlay_class("chrome_widgetwin_1"));
+            assert!(!is_shell_desktop_or_overlay_class("mozillawindowclass"));
+        }
+    }
+
+    #[test]
+    fn test_visibility_persists_with_shell_flyouts() {
+        let mut input = base_primary_input();
+        // Start menu or Search flyout sits above taskbar or touches it, but does not cover monitor
+        input.windows_above_taskbar.push(CandidateWindowRect {
+            rect: rect(800, 400, 1760, 1392),
+            is_menu_or_tooltip: false,
+        });
+        assert!(evaluate_dock_should_be_visible(&input));
+    }
+
+    #[test]
+    fn test_visibility_hidden_when_taskbar_autohid_or_cloaked() {
+        // Auto-hide slid off bottom leaving 2px sliver
+        let mut input = base_primary_input();
+        input.taskbar_rect = Some(rect(0, 1438, 2560, 1440));
+        assert!(!evaluate_dock_should_be_visible(&input));
+
+        // Auto-hide revealed again
+        input.taskbar_rect = Some(rect(0, 1392, 2560, 1440));
+        assert!(evaluate_dock_should_be_visible(&input));
+
+        // Hidden via IsWindowVisible == false or DWM cloaked
+        input.taskbar_visible = false;
+        assert!(!evaluate_dock_should_be_visible(&input));
+        input.taskbar_visible = true;
+        input.taskbar_cloaked = true;
+        assert!(!evaluate_dock_should_be_visible(&input));
+    }
+
+    #[test]
+    fn test_visibility_ignores_context_menus_but_hides_if_taskbar_covered() {
+        let mut input = base_primary_input();
+        // Right-click menu overlapping dock rect does not cause flicker/hide
+        input.windows_above_taskbar.push(CandidateWindowRect {
+            rect: rect(2080, 1300, 2260, 1440),
+            is_menu_or_tooltip: true,
+        });
+        assert!(evaluate_dock_should_be_visible(&input));
+
+        // Non-menu app covering >=50% of taskbar width & full taskbar height hides dock
+        input.windows_above_taskbar.push(CandidateWindowRect {
+            rect: rect(0, 1390, 2560, 1440),
+            is_menu_or_tooltip: false,
+        });
+        assert!(!evaluate_dock_should_be_visible(&input));
+    }
+
+    #[test]
+    fn test_visibility_custom_mode_secondary_monitor_without_taskbar() {
+        let input = MonitorVisibilityInput {
+            monitor_rect: rect(-1080, -592, 0, 1328),
+            taskbar_rect: None,
+            taskbar_visible: false,
+            taskbar_cloaked: false,
+            require_taskbar_window: false,
+            windows_above_taskbar: vec![],
+            quns_d3d_fullscreen: false,
+            dock_rect: rect(-500, 1280, -360, 1312),
+        };
+        assert!(evaluate_dock_should_be_visible(&input));
+
+        let mut fullscreen_on_left = input;
+        fullscreen_on_left
+            .windows_above_taskbar
+            .push(CandidateWindowRect {
+                rect: rect(-1080, -592, 0, 1328),
+                is_menu_or_tooltip: false,
+            });
+        assert!(!evaluate_dock_should_be_visible(&fullscreen_on_left));
+    }
+
+
+    #[test]
+    fn test_shell_flyout_classification() {
+        assert!(is_shell_flyout_exe_and_class(
+            Some("startmenuexperiencehost.exe"),
+            "windows.ui.core.corewindow"
+        ));
+        assert!(is_shell_flyout_exe_and_class(
+            Some("shellhost.exe"),
+            "windows.ui.core.corewindow"
+        ));
+        assert!(is_shell_flyout_exe_and_class(
+            Some("searchhost.exe"),
+            "windows.ui.core.corewindow"
+        ));
+        assert!(is_shell_flyout_exe_and_class(
+            Some("searchapp.exe"),
+            "windows.ui.core.corewindow"
+        ));
+        assert!(is_shell_flyout_exe_and_class(
+            Some("searchui.exe"),
+            "windows.ui.core.corewindow"
+        ));
+        assert!(is_shell_flyout_exe_and_class(
+            Some("widgetservice.exe"),
+            "widgets"
+        ));
+        assert!(is_shell_flyout_exe_and_class(
+            Some("explorer.exe"),
+            "xamlexplorerhostislandwindow_wasdk"
+        ));
+        assert!(is_shell_flyout_exe_and_class(
+            Some("explorer.exe"),
+            "windows.ui.core.corewindow"
+        ));
+        // Normal File Explorer window or regular fullscreen UWP/browser must NOT be skipped
+        assert!(!is_shell_flyout_exe_and_class(
+            Some("explorer.exe"),
+            "cabinetwclass"
+        ));
+        assert!(!is_shell_flyout_exe_and_class(
+            Some("brave.exe"),
+            "chrome_widgetwin_1"
+        ));
+        assert!(!is_shell_flyout_exe_and_class(
+            Some("applicationframehost.exe"),
+            "applicationframewindow"
+        ));
+        assert!(!is_shell_flyout_exe_and_class(
+            None,
+            "windows.ui.core.corewindow"
+        ));
+    }
+
+    #[test]
+    fn test_taskbar_detect_and_live_checks_do_not_panic() {
+        let tb = TaskbarGeometry::detect().expect("Fallback taskbar geometry expected");
+        assert!(tb.taskbar_rect.right > tb.taskbar_rect.left);
+        assert!(tb.taskbar_rect.bottom > tb.taskbar_rect.top);
+        let _ = TaskbarGeometry::should_dock_be_visible(
+            DockPositionMode::TaskbarLeftOfTray,
+            tb.taskbar_rect,
+            std::process::id(),
+        );
+    }
+
+}
