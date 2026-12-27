@@ -25,12 +25,14 @@ mkdir -p "$APP_DIR/Contents/Resources"
 cp target/universal/battery-dock "$APP_DIR/Contents/MacOS/battery-dock"
 chmod +x "$APP_DIR/Contents/MacOS/battery-dock"
 
+# Read version from Cargo.toml (fallback to 1.5.4)
+APP_VERSION="$(awk -F'"' '/^\[package\]/{in_pkg=1; next} /^\[/{in_pkg=0} in_pkg && /^version[[:space:]]*=/{print $2; exit}' Cargo.toml)"
+APP_VERSION="${APP_VERSION:-1.5.4}"
+
 # Copy Icon if available
 ICON_SRC=""
 if [ -f "assets/icon.icns" ]; then
     cp assets/icon.icns "$APP_DIR/Contents/Resources/AppIcon.icns"
-elif [ -f "assets/icon.png" ]; then
-    ICON_SRC="assets/icon.png"
 elif [ -f "assets/logo.png" ]; then
     ICON_SRC="assets/logo.png"
 fi
@@ -67,9 +69,9 @@ cat <<EOF > "$APP_DIR/Contents/Info.plist"
     <key>CFBundleDisplayName</key>
     <string>BatteryDock</string>
     <key>CFBundleVersion</key>
-    <string>1.5.4</string>
+    <string>${APP_VERSION}</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.5.4</string>
+    <string>${APP_VERSION}</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleIconFile</key>
