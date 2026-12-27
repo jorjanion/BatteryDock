@@ -6,6 +6,9 @@ use std::time::{Duration, Instant};
 
 pub struct LogitechHidppCollector;
 
+const MAX_WS_PAYLOAD_LEN: usize = 2 * 1024 * 1024; // 2 MiB
+const MAX_WS_RX_BUF_LEN: usize = 4 * 1024 * 1024; // 4 MiB
+
 /// Encodes a client-masked RFC 6455 text frame (supports payloads up to 64KB+).
 pub fn ws_encode_text_frame(payload: &str) -> Vec<u8> {
     let bytes = payload.as_bytes();
@@ -42,18 +45,20 @@ pub fn ws_try_decode_frame(buf: &[u8]) -> Option<(u8, Vec<u8>, usize)> {
     let payload_len: usize = match buf[1] & 0x7F {
         n if n < 126 => n as usize,
         126 => {
-            if buf.len() < offset + 2 {
+            let header_end = offset.checked_add(2)?;
+            if buf.len() < header_end {
                 return None;
             }
             let v = u16::from_be_bytes([buf[offset], buf[offset + 1]]) as usize;
-            offset += 2;
+            offset = header_end;
             v
         }
         _ => {
-            if buf.len() < offset + 8 {
+            let header_end = offset.checked_add(8)?;
+            if buf.len() < header_end {
                 return None;
             }
-            let v = u64::from_be_bytes([
+            let v_u64 = u64::from_be_bytes([
                 buf[offset],
                 buf[offset + 1],
                 buf[offset + 2],
@@ -62,14 +67,23 @@ pub fn ws_try_decode_frame(buf: &[u8]) -> Option<(u8, Vec<u8>, usize)> {
                 buf[offset + 5],
                 buf[offset + 6],
                 buf[offset + 7],
-            ]) as usize;
-            offset += 8;
+            ]);
+            if v_u64 > MAX_WS_PAYLOAD_LEN as u64 {
+                return None;
+            }
+            let v = usize::try_from(v_u64).ok()?;
+            offset = header_end;
             v
         }
     };
 
+    if payload_len > MAX_WS_PAYLOAD_LEN {
+        return None;
+    }
+
     let mask_key = if masked {
-        if buf.len() < offset + 4 {
+        let mask_end = offset.checked_add(4)?;
+        if buf.len() < mask_end {
             return None;
         }
         let k = [
@@ -78,23 +92,24 @@ pub fn ws_try_decode_frame(buf: &[u8]) -> Option<(u8, Vec<u8>, usize)> {
             buf[offset + 2],
             buf[offset + 3],
         ];
-        offset += 4;
+        offset = mask_end;
         Some(k)
     } else {
         None
     };
 
-    if buf.len() < offset + payload_len {
+    let frame_end = offset.checked_add(payload_len)?;
+    if buf.len() < frame_end {
         return None;
     }
 
-    let mut payload = buf[offset..offset + payload_len].to_vec();
+    let mut payload = buf[offset..frame_end].to_vec();
     if let Some(k) = mask_key {
         for (i, b) in payload.iter_mut().enumerate() {
             *b ^= k[i & 3];
         }
     }
-    Some((opcode, payload, offset + payload_len))
+    Some((opcode, payload, frame_end))
 }
 
 fn ws_read_matching_json(
@@ -103,6 +118,9 @@ fn ws_read_matching_json(
     expected_path: &str,
     timeout: Duration,
 ) -> Option<String> {
+    if rx_buf.len() > MAX_WS_RX_BUF_LEN {
+        return None;
+    }
     let deadline = Instant::now() + timeout;
     let mut chunk = [0u8; 4096];
 
@@ -135,7 +153,16 @@ fn ws_read_matching_json(
 
         match stream.read(&mut chunk) {
             Ok(0) => return None,
-            Ok(n) => rx_buf.extend_from_slice(&chunk[..n]),
+            Ok(n) => {
+                if rx_buf
+                    .len()
+                    .checked_add(n)
+                    .is_none_or(|len| len > MAX_WS_RX_BUF_LEN)
+                {
+                    return None;
+                }
+                rx_buf.extend_from_slice(&chunk[..n]);
+            }
             Err(e) if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::TimedOut => {
                 if Instant::now() >= deadline {
                     return None;
@@ -144,6 +171,13 @@ fn ws_read_matching_json(
             Err(_) => return None,
         }
     }
+}
+
+fn is_valid_ghub_device_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 fn find_json_field_value_start<'a>(json: &'a str, key: &str) -> Option<&'a str> {
@@ -605,6 +639,9 @@ Origin: file://\r\n\r\n";
         // 2. Query /battery/{id}/state for each battery-capable device
         let mut results = Vec::new();
         for target in query_targets {
+            if !is_valid_ghub_device_id(&target.id) {
+                continue;
+            }
             let bat_path = format!("/battery/{}/state", target.id);
             let bat_req = format!(r#"{{"verb":"GET","path":"{}"}}"#, bat_path);
             if stream.write_all(&ws_encode_text_frame(&bat_req)).is_err() {
@@ -754,6 +791,63 @@ mod tests {
         assert_eq!(op2, 0x1);
         assert_eq!(cons2, long_enc.len());
         assert_eq!(pay2.len(), 300);
+    }
+
+    #[test]
+    fn test_ws_try_decode_frame_rejects_huge_and_overflowing_lengths() {
+        for len in [
+            u64::MAX,
+            u64::MAX - 1,
+            usize::MAX as u64,
+            (MAX_WS_PAYLOAD_LEN as u64) + 1,
+        ] {
+            let mut frame = vec![0x81u8, 127u8];
+            frame.extend_from_slice(&len.to_be_bytes());
+            assert!(
+                ws_try_decode_frame(&frame).is_none(),
+                "expected None for unmasked length {len}"
+            );
+
+            // Also verify masked variant rejects without panicking or overflowing
+            let mut masked = vec![0x81u8, 0x80 | 127u8];
+            masked.extend_from_slice(&len.to_be_bytes());
+            masked.extend_from_slice(&[1, 2, 3, 4]);
+            assert!(
+                ws_try_decode_frame(&masked).is_none(),
+                "expected None for masked length {len}"
+            );
+        }
+
+        // Exact max payload length header with missing bytes returns None cleanly
+        let mut max_header = vec![0x81u8, 127u8];
+        max_header.extend_from_slice(&(MAX_WS_PAYLOAD_LEN as u64).to_be_bytes());
+        assert!(ws_try_decode_frame(&max_header).is_none());
+    }
+
+    #[test]
+    fn test_ws_read_matching_json_aborts_on_oversized_rx_buf() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let addr = listener.local_addr().unwrap();
+        let mut client = TcpStream::connect(addr).expect("connect loopback");
+        let (_server, _) = listener.accept().expect("accept loopback");
+        let mut rx_buf = vec![0u8; MAX_WS_RX_BUF_LEN + 1];
+        assert!(ws_read_matching_json(
+            &mut client,
+            &mut rx_buf,
+            "/devices/list",
+            Duration::from_millis(50)
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn test_is_valid_ghub_device_id() {
+        assert!(is_valid_ghub_device_id("dev00000000"));
+        assert!(is_valid_ghub_device_id("dev_abc-123"));
+        assert!(!is_valid_ghub_device_id(""));
+        assert!(!is_valid_ghub_device_id("dev\"}/evil"));
+        assert!(!is_valid_ghub_device_id("../devices/list"));
+        assert!(!is_valid_ghub_device_id("dev 01"));
     }
 
     #[test]
