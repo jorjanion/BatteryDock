@@ -38,8 +38,6 @@ unsafe extern "system" fn monitor_enum_proc(
 #[cfg(windows)]
 use std::collections::HashMap;
 #[cfg(windows)]
-use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
-#[cfg(windows)]
 use std::sync::{Mutex, OnceLock};
 #[cfg(windows)]
 use std::time::{Duration, Instant};
@@ -475,13 +473,24 @@ unsafe fn find_secondary_taskbar_for_monitor(target_monitor: HMONITOR) -> HWND {
 struct CachedTaskbarUiaBounds {
     tray_left: Option<i32>,
     apps_right: Option<i32>,
-    updated_at: Instant,
+    updated_at: Option<Instant>,
+    in_flight: bool,
+}
+
+#[cfg(windows)]
+#[derive(Debug, Clone, Copy)]
+struct UiaRequest {
+    hwnd_val: isize,
+    tb: RECT,
+    scale: f32,
+    detect_tray: bool,
+    is_secondary: bool,
 }
 
 #[cfg(windows)]
 static TASKBAR_UIA_CACHE: OnceLock<Mutex<HashMap<isize, CachedTaskbarUiaBounds>>> = OnceLock::new();
 #[cfg(windows)]
-static TASKBAR_UIA_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+static TASKBAR_UIA_TX: OnceLock<crossbeam_channel::Sender<UiaRequest>> = OnceLock::new();
 
 #[cfg(windows)]
 fn is_tray_or_clock_uia_element(id_lower: &str, cls_lower: &str) -> bool {
@@ -519,109 +528,149 @@ fn is_taskbar_app_or_start_uia_element(id_lower: &str, cls_lower: &str) -> bool 
 }
 
 #[cfg(windows)]
-unsafe fn probe_taskbar_uia_bounds_sync(
+unsafe fn probe_taskbar_uia_bounds_with_uia(
+    uia: &IUIAutomation,
     hwnd_val: isize,
     tb: RECT,
     scale: f32,
     detect_tray: bool,
     is_secondary: bool,
-) -> (Option<i32>, Option<i32>) {
+) -> Option<(Option<i32>, Option<i32>)> {
     if hwnd_val == 0 || tb.right <= tb.left {
-        return (None, None);
+        return Some((None, None));
     }
 
-    let com_hr = CoInitializeEx(None, COINIT_MULTITHREADED);
-    let com_initialized = com_hr.is_ok();
+    let root = uia
+        .ElementFromHandle(HWND(hwnd_val as *mut c_void))
+        .ok()?;
+    let cond = uia.CreateTrueCondition().ok()?;
+    let elements = root.FindAll(TreeScope_Descendants, &cond).ok()?;
+    let count = elements.Length().ok()?;
 
-    let result = (|| -> Option<(Option<i32>, Option<i32>)> {
-        let uia: IUIAutomation =
-            CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
-        let root = uia
-            .ElementFromHandle(HWND(hwnd_val as *mut c_void))
-            .ok()?;
-        let cond = uia.CreateTrueCondition().ok()?;
-        let elements = root.FindAll(TreeScope_Descendants, &cond).ok()?;
-        let count = elements.Length().ok()?;
+    let tb_w = (tb.right - tb.left) as f32;
+    let max_elem_w = (tb_w * 0.65).max(200.0 * scale);
+    let min_tray_left = tb.left + (tb_w * 0.45) as i32;
+    let fallback_tray_left =
+        tb.right - (if is_secondary { 108.0 } else { 290.0 } * scale) as i32;
 
-        let tb_w = (tb.right - tb.left) as f32;
-        let max_elem_w = (tb_w * 0.65).max(200.0 * scale);
-        let min_tray_left = tb.left + (tb_w * 0.45) as i32;
-        let fallback_tray_left =
-            tb.right - (if is_secondary { 108.0 } else { 290.0 } * scale) as i32;
+    let mut tray_left: Option<i32> = None;
+    let mut candidates: Vec<(i32, i32, bool, bool)> = Vec::new();
 
-        let mut tray_left: Option<i32> = None;
-        let mut candidates: Vec<(i32, i32, bool, bool)> = Vec::new();
+    for i in 0..count {
+        let Ok(el) = elements.GetElement(i) else {
+            continue;
+        };
+        let Ok(br) = el.CurrentBoundingRectangle() else {
+            continue;
+        };
+        let el_left = br.left;
+        let el_right = br.right;
+        let el_top = br.top;
+        let el_bottom = br.bottom;
+        let el_w = (el_right - el_left) as f32;
 
-        for i in 0..count {
-            let Ok(el) = elements.GetElement(i) else {
-                continue;
-            };
-            let Ok(br) = el.CurrentBoundingRectangle() else {
-                continue;
-            };
-            let el_left = br.left;
-            let el_right = br.right;
-            let el_top = br.top;
-            let el_bottom = br.bottom;
-            let el_w = (el_right - el_left) as f32;
-
-            if el_right <= el_left
-                || el_bottom <= el_top
-                || el_w <= 1.0
-                || el_w > max_elem_w
-                || el_right < tb.left
-                || el_left > tb.right
-            {
-                continue;
-            }
-
-            let id_lower = el
-                .CurrentAutomationId()
-                .map(|s| s.to_string().to_lowercase())
-                .unwrap_or_default();
-            let cls_lower = el
-                .CurrentClassName()
-                .map(|s| s.to_string().to_lowercase())
-                .unwrap_or_default();
-            let is_button = el
-                .CurrentControlType()
-                .map(|ct| ct == UIA_ButtonControlTypeId)
-                .unwrap_or(false);
-
-            let is_tray = is_tray_or_clock_uia_element(&id_lower, &cls_lower);
-            if detect_tray
-                && is_tray
-                && el_left > min_tray_left
-                && el_left < tb.right
-                && el_w < 350.0 * scale
-            {
-                tray_left = Some(tray_left.map_or(el_left, |cur| cur.min(el_left)));
-            }
-
-            if !is_tray {
-                let is_app = is_taskbar_app_or_start_uia_element(&id_lower, &cls_lower)
-                    || (is_button && el_w <= 180.0 * scale);
-                if is_app && el_left >= tb.left - 4 {
-                    candidates.push((el_left, el_right, true, is_button));
-                }
-            }
+        if el_right <= el_left
+            || el_bottom <= el_top
+            || el_w <= 1.0
+            || el_w > max_elem_w
+            || el_right < tb.left
+            || el_left > tb.right
+        {
+            continue;
         }
 
-        let tray_bound = tray_left.unwrap_or(fallback_tray_left);
-        let apps_right = candidates
-            .into_iter()
-            .filter(|&(_l, r, _app, _btn)| r <= tray_bound - (4.0 * scale) as i32)
-            .map(|(_l, r, _app, _btn)| r)
-            .max();
+        let id_lower = el
+            .CurrentAutomationId()
+            .map(|s| s.to_string().to_lowercase())
+            .unwrap_or_default();
+        let cls_lower = el
+            .CurrentClassName()
+            .map(|s| s.to_string().to_lowercase())
+            .unwrap_or_default();
+        let is_button = el
+            .CurrentControlType()
+            .map(|ct| ct == UIA_ButtonControlTypeId)
+            .unwrap_or(false);
 
-        Some((tray_left, apps_right))
-    })();
+        let is_tray = is_tray_or_clock_uia_element(&id_lower, &cls_lower);
+        if detect_tray
+            && is_tray
+            && el_left > min_tray_left
+            && el_left < tb.right
+            && el_w < 350.0 * scale
+        {
+            tray_left = Some(tray_left.map_or(el_left, |cur| cur.min(el_left)));
+        }
 
-    if com_initialized {
-        CoUninitialize();
+        if !is_tray {
+            let is_app = is_taskbar_app_or_start_uia_element(&id_lower, &cls_lower)
+                || (is_button && el_w <= 180.0 * scale);
+            if is_app && el_left >= tb.left - 4 {
+                candidates.push((el_left, el_right, true, is_button));
+            }
+        }
     }
 
-    result.unwrap_or((None, None))
+    let tray_bound = tray_left.unwrap_or(fallback_tray_left);
+    let apps_right = candidates
+        .into_iter()
+        .filter(|&(_l, r, _app, _btn)| r <= tray_bound - (4.0 * scale) as i32)
+        .map(|(_l, r, _app, _btn)| r)
+        .max();
+
+    Some((tray_left, apps_right))
+}
+
+#[cfg(windows)]
+fn taskbar_uia_sender() -> &'static crossbeam_channel::Sender<UiaRequest> {
+    TASKBAR_UIA_TX.get_or_init(|| {
+        let (tx, rx) = crossbeam_channel::bounded::<UiaRequest>(8);
+        let _ = std::thread::Builder::new()
+            .name("batterydock-uia-worker".to_string())
+            .spawn(move || unsafe {
+                let com_hr = CoInitializeEx(None, COINIT_MULTITHREADED);
+                let com_initialized = com_hr.is_ok();
+                let mut uia: Option<IUIAutomation> =
+                    CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok();
+
+                while let Ok(req) = rx.recv() {
+                    if uia.is_none() {
+                        uia = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok();
+                    }
+                    let (tray_left, apps_right) = match uia.as_ref() {
+                        Some(client) => probe_taskbar_uia_bounds_with_uia(
+                            client,
+                            req.hwnd_val,
+                            req.tb,
+                            req.scale,
+                            req.detect_tray,
+                            req.is_secondary,
+                        )
+                        .unwrap_or((None, None)),
+                        None => (None, None),
+                    };
+
+                    let cache = TASKBAR_UIA_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+                    if let Ok(mut guard) = cache.lock() {
+                        guard.insert(
+                            req.hwnd_val,
+                            CachedTaskbarUiaBounds {
+                                tray_left,
+                                apps_right,
+                                updated_at: Some(Instant::now()),
+                                in_flight: false,
+                            },
+                        );
+                    }
+                }
+
+                drop(uia);
+                if com_initialized {
+                    CoUninitialize();
+                }
+            });
+        tx
+    })
 }
 
 #[cfg(windows)]
@@ -637,40 +686,41 @@ fn get_cached_taskbar_uia_bounds(
     }
 
     let cache = TASKBAR_UIA_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut needs_refresh = true;
+    let mut should_send = false;
     let mut cached = (None, None);
 
-    if let Ok(guard) = cache.try_lock() {
-        if let Some(entry) = guard.get(&hwnd_val) {
-            cached = (entry.tray_left, entry.apps_right);
-            if entry.updated_at.elapsed() < Duration::from_millis(1500) {
-                needs_refresh = false;
-            }
+    if let Ok(mut guard) = cache.try_lock() {
+        let entry = guard.entry(hwnd_val).or_insert(CachedTaskbarUiaBounds {
+            tray_left: None,
+            apps_right: None,
+            updated_at: None,
+            in_flight: false,
+        });
+        cached = (entry.tray_left, entry.apps_right);
+        let stale = entry
+            .updated_at
+            .is_none_or(|t| t.elapsed() >= Duration::from_millis(1500));
+        if stale && !entry.in_flight {
+            entry.in_flight = true;
+            should_send = true;
         }
     }
 
-    if needs_refresh
-        && TASKBAR_UIA_IN_FLIGHT
-            .compare_exchange(false, true, AtomicOrdering::AcqRel, AtomicOrdering::Acquire)
-            .is_ok()
-    {
-        std::thread::spawn(move || {
-            let (tray_left, apps_right) = unsafe {
-                probe_taskbar_uia_bounds_sync(hwnd_val, tb, scale, detect_tray, is_secondary)
-            };
-            let cache = TASKBAR_UIA_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if should_send {
+        let req = UiaRequest {
+            hwnd_val,
+            tb,
+            scale,
+            detect_tray,
+            is_secondary,
+        };
+        if taskbar_uia_sender().try_send(req).is_err() {
             if let Ok(mut guard) = cache.lock() {
-                guard.insert(
-                    hwnd_val,
-                    CachedTaskbarUiaBounds {
-                        tray_left,
-                        apps_right,
-                        updated_at: Instant::now(),
-                    },
-                );
+                if let Some(entry) = guard.get_mut(&hwnd_val) {
+                    entry.in_flight = false;
+                }
             }
-            TASKBAR_UIA_IN_FLIGHT.store(false, AtomicOrdering::Release);
-        });
+        }
     }
 
     cached
@@ -1317,15 +1367,15 @@ impl TaskbarGeometry {
                 {
                     let mut fg_pid = 0u32;
                     GetWindowThreadProcessId(fg, Some(&mut fg_pid));
-                    if fg_pid != 0 && fg_pid != our_pid {
-                        if !is_shell_desktop_or_overlay_class(&fg_class)
-                            && !is_shell_flyout_window(fg_pid, &fg_class)
-                            && !is_window_cloaked(fg)
-                        {
-                            if let Some(fg_rect) = get_effective_window_rect(fg) {
-                                if rect_covers_monitor(fg_rect, monitor_rect) {
-                                    is_fullscreen_app_active = true;
-                                }
+                    if fg_pid != 0
+                        && fg_pid != our_pid
+                        && !is_shell_desktop_or_overlay_class(&fg_class)
+                        && !is_shell_flyout_window(fg_pid, &fg_class)
+                        && !is_window_cloaked(fg)
+                    {
+                        if let Some(fg_rect) = get_effective_window_rect(fg) {
+                            if rect_covers_monitor(fg_rect, monitor_rect) {
+                                is_fullscreen_app_active = true;
                             }
                         }
                     }
@@ -1515,23 +1565,6 @@ impl TaskbarGeometry {
     #[cfg(not(windows))]
     pub fn should_secondary_dock_be_visible(_dock_phys_rect: RECT, _our_pid: u32) -> bool {
         true
-    }
-
-    /// Legacy convenience wrapper kept accurate via the new occlusion engine.
-    #[allow(dead_code)]
-    pub fn is_fullscreen_app_active() -> bool {
-        let tb = Self::detect();
-        let rect = tb.as_ref().map(|g| g.taskbar_rect).unwrap_or(RECT {
-            left: 0,
-            top: 1392,
-            right: 120,
-            bottom: 1424,
-        });
-        !Self::should_dock_be_visible(
-            DockPositionMode::TaskbarLeftOfTray,
-            rect,
-            std::process::id(),
-        )
     }
 }
 
@@ -2398,7 +2431,11 @@ mod tests {
         let tb = TaskbarGeometry::detect().expect("Fallback taskbar geometry expected");
         assert!(tb.taskbar_rect.right > tb.taskbar_rect.left);
         assert!(tb.taskbar_rect.bottom > tb.taskbar_rect.top);
-        let _ = TaskbarGeometry::is_fullscreen_app_active();
+        let _ = TaskbarGeometry::should_dock_be_visible(
+            DockPositionMode::TaskbarLeftOfTray,
+            tb.taskbar_rect,
+            std::process::id(),
+        );
     }
 
     #[test]
