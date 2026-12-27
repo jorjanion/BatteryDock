@@ -1,9 +1,12 @@
+#[cfg(not(target_os = "macos"))]
 use super::geometry::RECT;
 #[cfg(windows)]
 use super::geometry::find_secondary_taskbar_for_monitor;
 #[cfg(windows)]
 use super::geometry::get_monitor_rect_and_scale;
+#[cfg(not(target_os = "macos"))]
 use crate::config::OverlayHotkey;
+#[cfg(not(target_os = "macos"))]
 use crate::i18n::Language;
 #[cfg(windows)]
 use std::ffi::c_void;

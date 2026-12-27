@@ -464,6 +464,7 @@ pub fn http_get(url: &str) -> Result<Vec<u8>, String> {
         return Err("Only HTTPS URLs are supported".to_string());
     }
 
+    let max_filesize = MAX_RESPONSE_BYTES.to_string();
     let output = std::process::Command::new("curl")
         .args([
             "-sL",
@@ -474,6 +475,8 @@ pub fn http_get(url: &str) -> Result<Vec<u8>, String> {
             "=https",
             "--max-time",
             "120",
+            "--max-filesize",
+            max_filesize.as_str(),
             "-H",
             "User-Agent: BatteryDock",
             "-H",
@@ -623,8 +626,7 @@ fn download_and_run_installer_with_checksum(
         .spawn();
 
     #[cfg(not(any(windows, target_os = "macos")))]
-    let res: Result<std::process::Child, std::io::Error> = Err(std::io::Error::new(
-        std::io::ErrorKind::Other,
+    let res: Result<std::process::Child, std::io::Error> = Err(std::io::Error::other(
         "Auto-install not supported on this platform",
     ));
 

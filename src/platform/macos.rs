@@ -161,6 +161,7 @@ fn build_notification_osascript_args(title: &str, message: &str) -> Vec<String> 
     ]
 }
 
+#[allow(clippy::result_unit_err)]
 pub fn set_autostart(enable: bool) -> Result<(), ()> {
     let plist_path = match get_launch_agent_path() {
         Some(p) => p,
@@ -207,7 +208,7 @@ pub fn set_autostart(enable: bool) -> Result<(), ()> {
 }
 
 pub fn is_autostart_enabled() -> bool {
-    get_launch_agent_path().map_or(false, |p| p.exists())
+    get_launch_agent_path().is_some_and(|p| p.exists())
 }
 
 pub fn play_sound_chime() {
@@ -219,7 +220,7 @@ pub fn play_sound_chime() {
 
 pub fn show_system_notification(title: &str, message: &str) {
     let args = build_notification_osascript_args(title, message);
-    let _ = Command::new("osascript").args(&args).spawn();
+    let _ = Command::new("osascript").args(args).spawn();
 }
 
 pub fn open_settings_window() {

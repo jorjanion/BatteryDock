@@ -411,7 +411,7 @@ pub fn is_hotkey_currently_pressed(hotkey: &OverlayHotkey) -> bool {
             _ => None,
         };
 
-        keycode.map_or(false, |kc| {
+        keycode.is_some_and(|kc| {
             CGEventSourceKeyState(K_CG_EVENT_SOURCE_STATE_COMBINED_SESSION_STATE, kc)
         })
     }

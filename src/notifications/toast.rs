@@ -6,6 +6,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::sync::atomic::{AtomicU32, Ordering};
 #[cfg(windows)]
 use std::sync::OnceLock;
+#[cfg(windows)]
 use std::time::{Duration, Instant};
 #[cfg(windows)]
 use windows::core::{w, PCWSTR};
