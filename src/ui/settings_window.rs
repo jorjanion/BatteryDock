@@ -1386,37 +1386,84 @@ fn set_run_at_startup(enable: bool) -> Result<(), ()> {
 
 pub struct SettingsApp {
     config: AppConfig,
-    engine: batterydock_core::BatteryEngine,
+    engine: Option<batterydock_core::BatteryEngine>,
     devices: Vec<DeviceBattery>,
     history: batterydock_core::BatteryHistoryStore,
     is_open: bool,
     last_config_reload: std::time::Instant,
     last_history_reload: std::time::Instant,
+    last_snapshot_poll: std::time::Instant,
     active_tab: SettingsTab,
+}
+
+fn live_snapshot_max_age_secs(config: &AppConfig) -> u64 {
+    config.poll_interval_secs.saturating_mul(3).max(15)
 }
 
 impl SettingsApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let config = AppConfig::load();
         crate::i18n::configure_egui_fonts(&cc.egui_ctx, config.language, true);
-        let engine = crate::battery_service::start_app_engine(
-            std::time::Duration::from_secs(config.poll_interval_secs),
-            false,
-        );
-        let devices = engine
-            .receiver()
-            .recv_timeout(std::time::Duration::from_millis(350))
-            .unwrap_or_default();
+        let max_age = live_snapshot_max_age_secs(&config);
+        let (engine, devices) =
+            if let Some(shared_devices) = crate::battery_service::load_live_snapshot(max_age) {
+                (None, shared_devices)
+            } else {
+                let fallback = crate::battery_service::start_app_engine(
+                    std::time::Duration::from_secs(config.poll_interval_secs),
+                    false,
+                );
+                let devs = fallback
+                    .receiver()
+                    .recv_timeout(std::time::Duration::from_millis(350))
+                    .unwrap_or_default();
+                (Some(fallback), devs)
+            };
         let history = crate::battery_service::load_app_history();
+        let now = std::time::Instant::now();
         Self {
             config,
             engine,
             devices,
             history,
             is_open: true,
-            last_config_reload: std::time::Instant::now(),
-            last_history_reload: std::time::Instant::now(),
+            last_config_reload: now,
+            last_history_reload: now,
+            last_snapshot_poll: now,
             active_tab: SettingsTab::Devices,
+        }
+    }
+
+    fn sync_devices(&mut self) {
+        if let Some(ref engine) = self.engine {
+            while let Ok(updated) = engine.receiver().try_recv() {
+                self.devices = updated;
+            }
+        }
+
+        if self.last_snapshot_poll.elapsed() >= std::time::Duration::from_millis(250) {
+            self.last_snapshot_poll = std::time::Instant::now();
+            let max_age = live_snapshot_max_age_secs(&self.config);
+            if let Some(shared_devices) = crate::battery_service::load_live_snapshot(max_age) {
+                self.devices = shared_devices;
+                // Main process is healthy and publishing snapshots; release any fallback engine
+                self.engine = None;
+            } else if self.engine.is_none() {
+                // Main process snapshot went stale; start a local fallback polling engine
+                let fallback = crate::battery_service::start_app_engine(
+                    std::time::Duration::from_secs(self.config.poll_interval_secs),
+                    false,
+                );
+                self.engine = Some(fallback);
+            }
+        }
+    }
+
+    fn trigger_refresh(&self) {
+        if let Some(ref engine) = self.engine {
+            engine.trigger_refresh();
+        } else {
+            crate::battery_service::signal_main_refresh();
         }
     }
 
@@ -1450,10 +1497,7 @@ fn sync_external_config_if_due(
 impl eframe::App for SettingsApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.reload_external_config_if_due();
-
-        while let Ok(updated) = self.engine.receiver().try_recv() {
-            self.devices = updated;
-        }
+        self.sync_devices();
 
         let mut visuals = egui::Visuals::dark();
         visuals.panel_fill = egui::Color32::from_rgb(18, 20, 24);
@@ -1461,7 +1505,7 @@ impl eframe::App for SettingsApp {
         ctx.set_visuals(visuals);
 
         let lang = self.config.language;
-        let engine_ref = self.engine.clone();
+        let mut refresh_requested = false;
         egui::TopBottomPanel::top("settings_header")
             .frame(
                 egui::Frame::NONE
@@ -1480,9 +1524,12 @@ impl eframe::App for SettingsApp {
                     &self.config,
                     &self.devices,
                 ) {
-                    engine_ref.trigger_refresh();
+                    refresh_requested = true;
                 }
             });
+        if refresh_requested {
+            self.trigger_refresh();
+        }
 
         egui::TopBottomPanel::bottom("settings_footer")
             .frame(
