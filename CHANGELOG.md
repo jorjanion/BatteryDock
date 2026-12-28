@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.5.5] - 2026-12-28
+
+BatteryDock 1.5.5 fixes PlayStation DualSense Bluetooth battery reading and false sleep mode while gaming, overhauls battery autonomy intelligence for quantized peripherals and sleep/reconnect sessions, adds native macOS idle detection, localizes Settings, tray menus, and notifications, hardens the auto-updater with SHA-256 verification, and improves polling performance.
+
+### Fixed
+- **PlayStation DualSense Bluetooth Battery & Extended Reports**: Unlock Bluetooth extended HID input reports (`0x31` for DualSense and `0x11` for DualShock 4) and reject zero-padded legacy `0x01` Bluetooth frames so controllers never misreport 0% battery.
+- **Gamepad, Wheel & VR Sleep Mode While Playing**: Separated `Gamepad`, `Wheel`, and `VRHeadset` from keyboard/mouse idle timeouts (since controller input does not reset Windows `GetLastInputInfo()`), added live input and motion activity tracking for DualSense/DualShock 4 (buttons, sticks, triggers, touchpad, gyro, and accelerometer), Xbox (WinRT & XInput packet counters), and Nintendo Switch controllers, and kept them awake during active audio playback.
+- **Battery Autonomy & Intelligence Accuracy**:
+  - Reset estimation windows when switching between charging and discharging so prior sessions do not corrupt the new rate.
+  - Wait for two full bucket transitions on coarse quantized batteries (such as DualSense 10% steps, Nintendo Switch, and Bluetooth headsets) instead of swinging wildly on the first partial step, with a 2-hour rolling window.
+  - Reset trackers on device reconnect or OS sleep/hibernate wakeups and prune expired samples even when fewer than 10 samples were recorded.
+  - Exclude sleep intervals from active discharge rate calculations so idle time does not inflate autonomy estimates.
+- **macOS Idle Detection & `AppleIokit` Classification**: Implemented real macOS system idle detection via CoreGraphics (`CGEventSourceSecondsSinceLastEventType`) and classified `AppleIokit` as a Bluetooth source so AirPods and connected Bluetooth audio devices do not enter false sleep mode while Magic Mouse and Magic Keyboard sleep accurately.
+- **Settings, System Tray & Notifications Localization**: Wired localized labels across Settings, the system tray menu (with live language switching), and low/critical battery alerts (also restoring the missing `%` sign). Fixed Settings autostart sync, live font reload, light theme contrast, tooltips, and debounced config saving, and added macOS system fallback fonts.
+- **Security & Stability Hardening**: Hardened the auto-updater with strict JSON parsing, HTTPS/domain validation, SHA-256 verification against published `SHA256SUMS.txt`, and safer temporary files; hardened G HUB WebSocket frame decoding, Bluetooth MAC redaction across all PnP segments, macOS AppleScript/LaunchAgent escaping, and single-instance restart handling.
+
+### Performance
+- **Shared Live Snapshot for Settings**: Opening the Settings window now reads the live battery snapshot published by the main process instead of running a second hardware polling engine.
+- **Lower Background Overhead**: Replaced periodic taskbar UIA thread creation with a persistent UIA worker thread, coalesced HID device refreshes per poll cycle, and cached macOS locale and theme detection.
+
+---
+
 ## [1.5.4] - 2026-12-23
 
 BatteryDock 1.5.4 fixes the keyboard icon top row at 16x16 so it matches the main window, and updates the main window header status color to reflect the full unified battery level scale.

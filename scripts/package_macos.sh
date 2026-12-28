@@ -25,9 +25,9 @@ mkdir -p "$APP_DIR/Contents/Resources"
 cp target/universal/battery-dock "$APP_DIR/Contents/MacOS/battery-dock"
 chmod +x "$APP_DIR/Contents/MacOS/battery-dock"
 
-# Read version from Cargo.toml (fallback to 1.5.4)
+# Read version from Cargo.toml (fallback to 1.5.5)
 APP_VERSION="$(awk -F'"' '/^\[package\]/{in_pkg=1; next} /^\[/{in_pkg=0} in_pkg && /^version[[:space:]]*=/{print $2; exit}' Cargo.toml)"
-APP_VERSION="${APP_VERSION:-1.5.4}"
+APP_VERSION="${APP_VERSION:-1.5.5}"
 
 # Copy Icon if available
 ICON_SRC=""
