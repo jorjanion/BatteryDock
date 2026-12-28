@@ -439,7 +439,7 @@ impl BatteryIntelligence {
 fn is_bluetooth_source(source: BatterySource) -> bool {
     matches!(
         source,
-        BatterySource::BluetoothGatt | BatterySource::WindowsPnp
+        BatterySource::BluetoothGatt | BatterySource::WindowsPnp | BatterySource::AppleIokit
     )
 }
 
@@ -514,7 +514,23 @@ pub fn get_system_idle_seconds() -> Option<u64> {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn get_system_idle_seconds() -> Option<u64> {
+    // kCGEventSourceStateCombinedSessionState = 0
+    // kCGAnyInputEventType = !0u32 (0xFFFF_FFFF)
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGEventSourceSecondsSinceLastEventType(state_id: i32, event_type: u32) -> f64;
+    }
+    let secs = unsafe { CGEventSourceSecondsSinceLastEventType(0, u32::MAX) };
+    if secs.is_finite() && secs >= 0.0 {
+        Some(secs as u64)
+    } else {
+        None
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn get_system_idle_seconds() -> Option<u64> {
     None
 }
@@ -1169,6 +1185,43 @@ mod tests {
             );
             assert!(tracker.is_asleep);
         }
+    }
+
+    #[test]
+    fn test_apple_iokit_bluetooth_headset_stays_awake_while_mouse_sleeps() {
+        // Connected AirPods / Bluetooth headset via AppleIokit stays awake on stagnant battery
+        let mut airpods = DeviceStateTracker::new(80, false);
+        let start = airpods.last_active;
+        airpods.update_with_context(
+            UpdateContext {
+                now: start + Duration::from_secs(2400),
+                percentage: 80,
+                is_charging: false,
+                dev_type: DeviceType::Headset,
+                source: BatterySource::AppleIokit,
+                system_idle_secs: 2400,
+                device_active: false,
+            },
+            || false,
+        );
+        assert!(!airpods.is_asleep);
+
+        // Magic Mouse via AppleIokit still enters sleep mode after 5 mins of real system idle
+        let mut mouse = DeviceStateTracker::new(80, false);
+        let mstart = mouse.last_active;
+        mouse.update_with_context(
+            UpdateContext {
+                now: mstart + Duration::from_secs(400),
+                percentage: 80,
+                is_charging: false,
+                dev_type: DeviceType::Mouse,
+                source: BatterySource::AppleIokit,
+                system_idle_secs: 400,
+                device_active: false,
+            },
+            || false,
+        );
+        assert!(mouse.is_asleep);
     }
 
     #[test]
