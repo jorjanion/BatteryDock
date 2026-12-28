@@ -105,10 +105,15 @@ impl DeviceStateTracker {
             system_idle_secs,
             device_active,
         } = ctx;
+        let charging_changed = is_charging != self.last_charging;
         // 1. If battery percentage or charging status changed, or device is charging, it is active
-        if percentage != self.last_percentage || is_charging != self.last_charging || is_charging {
+        if percentage != self.last_percentage || charging_changed || is_charging {
             self.last_active = now;
             self.is_asleep = false;
+        }
+        // Reset estimation window when switching between charging and discharging
+        if charging_changed {
+            self.samples.clear();
         }
 
         // 2. Sleep detection heuristic
@@ -206,6 +211,15 @@ impl DeviceStateTracker {
         self.last_charging = is_charging;
     }
 
+    fn contiguous_samples(&self, is_charging: bool) -> impl Iterator<Item = &HistorySample> {
+        let start_idx = self
+            .samples
+            .iter()
+            .rposition(|s| s.is_charging != is_charging)
+            .map_or(0, |idx| idx + 1);
+        self.samples.iter().skip(start_idx)
+    }
+
     pub fn estimate_minutes(
         &self,
         percentage: u8,
@@ -218,17 +232,20 @@ impl DeviceStateTracker {
             }
             let remaining_pct = (100 - percentage) as u32;
 
-            // Check if we have empirical charging rate
+            // Check if we have empirical charging rate within the current charging session
             let mut empirical_rate = None;
-            if let (Some(first), Some(last)) = (self.samples.front(), self.samples.back()) {
-                if first.is_charging && last.is_charging && last.percentage > first.percentage {
-                    let elapsed_secs = last.timestamp.duration_since(first.timestamp).as_secs();
-                    if elapsed_secs >= 60 {
-                        let pct_gain = (last.percentage - first.percentage) as f64;
-                        let rate_per_sec = pct_gain / elapsed_secs as f64;
-                        if rate_per_sec > 0.0 {
-                            let secs_left = (remaining_pct as f64) / rate_per_sec;
-                            empirical_rate = Some((secs_left / 60.0).round() as u32);
+            let mut seg = self.contiguous_samples(true);
+            if let Some(first) = seg.next() {
+                if let Some(last) = seg.last() {
+                    if last.percentage > first.percentage {
+                        let elapsed_secs = last.timestamp.duration_since(first.timestamp).as_secs();
+                        if elapsed_secs >= 60 {
+                            let pct_gain = (last.percentage - first.percentage) as f64;
+                            let rate_per_sec = pct_gain / elapsed_secs as f64;
+                            if rate_per_sec > 0.0 {
+                                let secs_left = (remaining_pct as f64) / rate_per_sec;
+                                empirical_rate = Some((secs_left / 60.0).round() as u32);
+                            }
                         }
                     }
                 }
@@ -246,20 +263,23 @@ impl DeviceStateTracker {
                 return Some(0);
             }
 
-            // Check if we have empirical discharge rate
+            // Check if we have empirical discharge rate within the current discharging session
             let mut empirical_rate: Option<(u32, bool)> = None;
-            if let (Some(first), Some(last)) = (self.samples.front(), self.samples.back()) {
-                if !first.is_charging && !last.is_charging && first.percentage > last.percentage {
-                    let elapsed_secs = last.timestamp.duration_since(first.timestamp).as_secs();
-                    if elapsed_secs >= 60 {
-                        let pct_drop = (first.percentage - last.percentage) as f64;
-                        let rate_per_sec = pct_drop / elapsed_secs as f64;
-                        if rate_per_sec > 0.0 {
-                            let secs_left = (percentage as f64) / rate_per_sec;
-                            let high_confidence =
-                                (first.percentage - last.percentage) >= 2 && elapsed_secs >= 300;
-                            empirical_rate =
-                                Some(((secs_left / 60.0).round() as u32, high_confidence));
+            let mut seg = self.contiguous_samples(false);
+            if let Some(first) = seg.next() {
+                if let Some(last) = seg.last() {
+                    if first.percentage > last.percentage {
+                        let elapsed_secs = last.timestamp.duration_since(first.timestamp).as_secs();
+                        if elapsed_secs >= 60 {
+                            let pct_drop = (first.percentage - last.percentage) as f64;
+                            let rate_per_sec = pct_drop / elapsed_secs as f64;
+                            if rate_per_sec > 0.0 {
+                                let secs_left = (percentage as f64) / rate_per_sec;
+                                let high_confidence = (first.percentage - last.percentage) >= 2
+                                    && elapsed_secs >= 300;
+                                empirical_rate =
+                                    Some(((secs_left / 60.0).round() as u32, high_confidence));
+                            }
                         }
                     }
                 }
@@ -771,6 +791,87 @@ mod tests {
                 "Connected Bluetooth gamepad ({source:?}) must not enter sleep mode on stagnant battery"
             );
         }
+    }
+
+    #[test]
+    fn test_charging_transition_resets_estimation_window() {
+        let mut tracker = DeviceStateTracker::new(80, false);
+        let start = tracker.last_active;
+
+        // Discharging for 10 minutes
+        tracker.update_with_context(
+            UpdateContext {
+                now: start + Duration::from_secs(600),
+                percentage: 78,
+                is_charging: false,
+                dev_type: DeviceType::Mouse,
+                source: BatterySource::LogitechHidpp,
+                system_idle_secs: 0,
+                device_active: false,
+            },
+            || false,
+        );
+
+        // Plug in charger at 78%, then charge to 88% in 5 minutes (2%/min -> 12% left = 6 mins)
+        tracker.update_with_context(
+            UpdateContext {
+                now: start + Duration::from_secs(660),
+                percentage: 78,
+                is_charging: true,
+                dev_type: DeviceType::Mouse,
+                source: BatterySource::LogitechHidpp,
+                system_idle_secs: 0,
+                device_active: false,
+            },
+            || false,
+        );
+        tracker.update_with_context(
+            UpdateContext {
+                now: start + Duration::from_secs(960),
+                percentage: 88,
+                is_charging: true,
+                dev_type: DeviceType::Mouse,
+                source: BatterySource::LogitechHidpp,
+                system_idle_secs: 0,
+                device_active: false,
+            },
+            || false,
+        );
+        assert_eq!(
+            tracker.estimate_minutes(88, true, DeviceType::Mouse),
+            Some(6)
+        );
+
+        // Unplug at 88%, then discharge to 86% in 10 minutes (0.2%/min)
+        tracker.update_with_context(
+            UpdateContext {
+                now: start + Duration::from_secs(1020),
+                percentage: 88,
+                is_charging: false,
+                dev_type: DeviceType::Mouse,
+                source: BatterySource::LogitechHidpp,
+                system_idle_secs: 0,
+                device_active: false,
+            },
+            || false,
+        );
+        tracker.update_with_context(
+            UpdateContext {
+                now: start + Duration::from_secs(1620),
+                percentage: 86,
+                is_charging: false,
+                dev_type: DeviceType::Mouse,
+                source: BatterySource::LogitechHidpp,
+                system_idle_secs: 0,
+                device_active: false,
+            },
+            || false,
+        );
+        // Should use post-unplug 2% / 10m empirical rate (430m), not pre-charge 80% sample
+        let est = tracker
+            .estimate_minutes(86, false, DeviceType::Mouse)
+            .unwrap();
+        assert!(est < 1000, "Expected post-unplug empirical rate, got {est}");
     }
 
     #[test]
