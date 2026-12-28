@@ -338,6 +338,7 @@ pub mod engine;
 pub mod generic_hid;
 pub mod history;
 pub mod intelligence;
+pub mod logitech_g435;
 pub mod logitech_hidpp;
 pub mod macos_iokit;
 pub mod nearlink;

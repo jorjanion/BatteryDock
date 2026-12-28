@@ -684,6 +684,9 @@ Origin: file://\r\n\r\n";
             if dev_info.vendor_id() != 0x046D {
                 continue;
             }
+            if super::logitech_g435::is_g435_dongle_pid(dev_info.product_id()) {
+                continue;
+            }
             let usage_page = dev_info.usage_page();
             if usage_page != 0xFF00 && usage_page != 0xFF43 {
                 continue;

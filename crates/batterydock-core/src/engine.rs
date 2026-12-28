@@ -5,6 +5,7 @@ use super::dualsense::DualSenseCollector;
 use super::generic_hid::GenericHidCollector;
 use super::history::BatteryHistoryStore;
 use super::intelligence::BatteryIntelligence;
+use super::logitech_g435::LogitechG435Collector;
 use super::logitech_hidpp::LogitechHidppCollector;
 #[cfg(target_os = "macos")]
 use super::macos_iokit::AppleIokitCollector;
@@ -74,6 +75,9 @@ impl Drop for EngineLifecycle {
 pub fn default_collectors() -> Vec<Box<dyn BatteryCollector>> {
     vec![
         Box::new(LogitechHidppCollector::new()),
+        // G435 LIGHTSPEED receivers (046D:0ACB / 046D:0ADF) do not speak HID++ and are
+        // skipped by LogitechHidppCollector so they are handled via their dedicated bridge.
+        Box::new(LogitechG435Collector::new()),
         Box::new(RazerCollector::new()),
         // Registered right after RazerCollector: RazerCollector gives up on these
         // receivers at send_feature_report(), so this collector gets the next look.
