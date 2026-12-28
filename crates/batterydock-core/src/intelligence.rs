@@ -110,6 +110,7 @@ impl DeviceStateTracker {
             system_idle_secs,
             device_active,
         } = ctx;
+        let was_asleep = self.is_asleep;
         let charging_changed = is_charging != self.last_charging;
         // 1. If battery percentage or charging status changed, or device is charging, it is active
         if percentage != self.last_percentage || charging_changed || is_charging {
@@ -186,30 +187,39 @@ impl DeviceStateTracker {
             }
         }
 
-        // 3. Record history sample at most once every 30 seconds unless percentage changed
-        let should_record = self.samples.back().is_none_or(|last| {
-            last.percentage != percentage
-                || last.is_charging != is_charging
-                || now.duration_since(last.timestamp) >= Duration::from_secs(30)
-        });
-
-        if should_record {
-            self.samples.push_back(HistorySample {
-                timestamp: now,
-                percentage,
-                is_charging,
-            });
+        // Reset estimation window when waking from sleep so idle sleep duration does not
+        // dilute the active discharge rate.
+        if was_asleep && !self.is_asleep {
+            self.samples.clear();
         }
 
-        // Keep maximum 2 hours of history (allows coarse quantized devices like DualSense
-        // to capture multiple 10% transitions within the window).
-        while let Some(front) = self.samples.front() {
-            if now.saturating_duration_since(front.timestamp) > Duration::from_secs(7200)
-                && self.samples.len() > 1
-            {
-                self.samples.pop_front();
-            } else {
-                break;
+        // 3. Record history sample while awake (skip while asleep so sleep intervals do not
+        // stretch active discharge elapsed time).
+        if !self.is_asleep {
+            let should_record = self.samples.back().is_none_or(|last| {
+                last.percentage != percentage
+                    || last.is_charging != is_charging
+                    || now.saturating_duration_since(last.timestamp) >= Duration::from_secs(30)
+            });
+
+            if should_record {
+                self.samples.push_back(HistorySample {
+                    timestamp: now,
+                    percentage,
+                    is_charging,
+                });
+            }
+
+            // Keep maximum 2 hours of history (allows coarse quantized devices like DualSense
+            // to capture multiple 10% transitions within the window).
+            while let Some(front) = self.samples.front() {
+                if now.saturating_duration_since(front.timestamp) > Duration::from_secs(7200)
+                    && self.samples.len() > 1
+                {
+                    self.samples.pop_front();
+                } else {
+                    break;
+                }
             }
         }
 
@@ -1030,6 +1040,94 @@ mod tests {
         );
         assert_eq!(tracker.samples.len(), 1);
         assert_eq!(tracker.samples[0].percentage, 78);
+    }
+
+    #[test]
+    fn test_sleep_duration_does_not_inflate_active_discharge_estimate() {
+        let mut tracker = DeviceStateTracker::new(80, false);
+        let start = tracker.last_active;
+
+        // Device enters sleep after 5 minutes idle and stays asleep for 45 minutes
+        tracker.update_with_context(
+            UpdateContext {
+                now: start + Duration::from_secs(400),
+                percentage: 80,
+                is_charging: false,
+                dev_type: DeviceType::Mouse,
+                source: BatterySource::LogitechHidpp,
+                system_idle_secs: 400,
+                device_active: false,
+            },
+            || false,
+        );
+        assert!(tracker.is_asleep);
+        let samples_at_sleep = tracker.samples.len();
+
+        tracker.update_with_context(
+            UpdateContext {
+                now: start + Duration::from_secs(3100),
+                percentage: 80,
+                is_charging: false,
+                dev_type: DeviceType::Mouse,
+                source: BatterySource::LogitechHidpp,
+                system_idle_secs: 3100,
+                device_active: false,
+            },
+            || false,
+        );
+        assert!(tracker.is_asleep);
+        assert_eq!(tracker.samples.len(), samples_at_sleep);
+
+        // Wakes up at t=3110s -> resets active window
+        tracker.update_with_context(
+            UpdateContext {
+                now: start + Duration::from_secs(3110),
+                percentage: 80,
+                is_charging: false,
+                dev_type: DeviceType::Mouse,
+                source: BatterySource::LogitechHidpp,
+                system_idle_secs: 0,
+                device_active: false,
+            },
+            || false,
+        );
+        assert!(!tracker.is_asleep);
+        assert_eq!(tracker.samples.len(), 1);
+
+        // Active for 15 minutes dropping 2% (80% -> 78%): true active rate = 2%/15m -> ~585m empirical
+        tracker.update_with_context(
+            UpdateContext {
+                now: start + Duration::from_secs(3560),
+                percentage: 79,
+                is_charging: false,
+                dev_type: DeviceType::Mouse,
+                source: BatterySource::LogitechHidpp,
+                system_idle_secs: 0,
+                device_active: false,
+            },
+            || false,
+        );
+        tracker.update_with_context(
+            UpdateContext {
+                now: start + Duration::from_secs(4010),
+                percentage: 78,
+                is_charging: false,
+                dev_type: DeviceType::Mouse,
+                source: BatterySource::LogitechHidpp,
+                system_idle_secs: 0,
+                device_active: false,
+            },
+            || false,
+        );
+        // Empirical = 585 min, baseline (78% of 45h) = 2106 min -> blended ~813 min
+        // Without sleep reset it would have been divided by ~67 min (> 2500 min)!
+        let est = tracker
+            .estimate_minutes(78, false, DeviceType::Mouse)
+            .unwrap();
+        assert!(
+            est < 1000,
+            "Sleep interval should not inflate active estimate, got {est}"
+        );
     }
 
     #[test]
