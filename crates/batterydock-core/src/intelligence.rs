@@ -1,6 +1,28 @@
 use super::{BatterySource, DeviceBattery, DeviceType};
 use std::collections::{HashMap, VecDeque};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
+
+static DEVICE_ACTIVITY: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+
+/// Records that a peripheral with `device_id` reported live input/motion activity right now.
+pub(crate) fn record_device_activity(device_id: &str) {
+    record_device_activity_at(device_id, Instant::now());
+}
+
+fn record_device_activity_at(device_id: &str, now: Instant) {
+    let map = DEVICE_ACTIVITY.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(mut guard) = map.lock() {
+        guard.insert(device_id.to_string(), now);
+    }
+}
+
+fn recent_device_activity_secs(device_id: &str, now: Instant) -> Option<u64> {
+    let map = DEVICE_ACTIVITY.get()?;
+    let guard = map.lock().ok()?;
+    let last = *guard.get(device_id)?;
+    Some(now.saturating_duration_since(last).as_secs())
+}
 
 #[derive(Debug, Clone)]
 pub struct HistorySample {
@@ -17,6 +39,7 @@ struct UpdateContext {
     dev_type: DeviceType,
     source: BatterySource,
     system_idle_secs: u64,
+    device_active: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -62,6 +85,7 @@ impl DeviceStateTracker {
                 dev_type,
                 source,
                 system_idle_secs,
+                device_active: false,
             },
             || is_audio_playback_active().unwrap_or(false),
         );
@@ -79,6 +103,7 @@ impl DeviceStateTracker {
             dev_type,
             source,
             system_idle_secs,
+            device_active,
         } = ctx;
         // 1. If battery percentage or charging status changed, or device is charging, it is active
         if percentage != self.last_percentage || is_charging != self.last_charging || is_charging {
@@ -89,13 +114,33 @@ impl DeviceStateTracker {
         // 2. Sleep detection heuristic
         if !is_charging {
             match dev_type {
-                DeviceType::Mouse | DeviceType::Keyboard | DeviceType::Gamepad => {
-                    if system_idle_secs < 120 {
+                DeviceType::Mouse | DeviceType::Keyboard => {
+                    if device_active || system_idle_secs < 120 {
                         // User was active in the last 2 minutes -> awake
                         self.last_active = now;
                         self.is_asleep = false;
-                    } else if system_idle_secs >= 300 {
+                    } else if system_idle_secs >= 300
+                        && now.duration_since(self.last_active) >= Duration::from_secs(300)
+                    {
                         // System has been idle for >= 5 minutes without charging -> sleep mode
+                        self.is_asleep = true;
+                    }
+                }
+                DeviceType::Gamepad => {
+                    // Gamepad input does not reset Windows GetLastInputInfo(), and controllers
+                    // such as PlayStation DualSense report battery in coarse quantized steps.
+                    // Keep awake while controller input/motion is reported, keyboard/mouse are
+                    // active, or system audio (e.g. game/cutscene) is playing.
+                    if device_active || system_idle_secs < 120 || audio_playback_active() {
+                        self.last_active = now;
+                        self.is_asleep = false;
+                    } else if is_bluetooth_source(source) {
+                        // Connected Bluetooth gamepads disappear when powered off or disconnected.
+                        self.last_active = now;
+                        self.is_asleep = false;
+                    } else if system_idle_secs >= 1200
+                        && now.duration_since(self.last_active) >= Duration::from_secs(1200)
+                    {
                         self.is_asleep = true;
                     }
                 }
@@ -269,6 +314,8 @@ impl BatteryIntelligence {
                 .trackers
                 .entry(dev.id.clone())
                 .or_insert_with(|| DeviceStateTracker::new(dev.percentage, dev.is_charging));
+            let device_active =
+                recent_device_activity_secs(&dev.id, now).is_some_and(|age| age < 120);
 
             tracker.update_with_context(
                 UpdateContext {
@@ -278,6 +325,7 @@ impl BatteryIntelligence {
                     dev_type: dev.device_type,
                     source: dev.source,
                     system_idle_secs,
+                    device_active,
                 },
                 || {
                     *cached_audio_active
@@ -415,6 +463,7 @@ mod tests {
                     dev_type: DeviceType::Headset,
                     source,
                     system_idle_secs: 15,
+                    device_active: false,
                 },
                 || false,
             );
@@ -429,6 +478,7 @@ mod tests {
                     dev_type: DeviceType::Headset,
                     source,
                     system_idle_secs: 1500,
+                    device_active: false,
                 },
                 || false,
             );
@@ -454,6 +504,7 @@ mod tests {
                 dev_type: DeviceType::Headset,
                 source: BatterySource::AudioHeadsetHid,
                 system_idle_secs: 10,
+                device_active: false,
             },
             || {
                 audio_checked = true;
@@ -472,6 +523,7 @@ mod tests {
                 dev_type: DeviceType::Headset,
                 source: BatterySource::AudioHeadsetHid,
                 system_idle_secs: 1500,
+                device_active: false,
             },
             || true,
         );
@@ -486,6 +538,7 @@ mod tests {
                 dev_type: DeviceType::Headset,
                 source: BatterySource::AudioHeadsetHid,
                 system_idle_secs: 2100,
+                device_active: false,
             },
             || false,
         );
@@ -500,6 +553,7 @@ mod tests {
                 dev_type: DeviceType::Headset,
                 source: BatterySource::AudioHeadsetHid,
                 system_idle_secs: 2700,
+                device_active: false,
             },
             || false,
         );
@@ -514,6 +568,7 @@ mod tests {
                 dev_type: DeviceType::Headset,
                 source: BatterySource::AudioHeadsetHid,
                 system_idle_secs: 2710,
+                device_active: false,
             },
             || true,
         );
@@ -533,6 +588,7 @@ mod tests {
                 dev_type: DeviceType::VRHeadset,
                 source: BatterySource::GenericHid,
                 system_idle_secs: 15,
+                device_active: false,
             },
             || false,
         );
@@ -553,6 +609,7 @@ mod tests {
                 dev_type: DeviceType::Mouse,
                 source: BatterySource::LogitechHidpp,
                 system_idle_secs: 300,
+                device_active: false,
             },
             || false,
         );
@@ -567,6 +624,7 @@ mod tests {
                 dev_type: DeviceType::Mouse,
                 source: BatterySource::LogitechHidpp,
                 system_idle_secs: 10,
+                device_active: false,
             },
             || false,
         );
@@ -581,9 +639,147 @@ mod tests {
                 dev_type: DeviceType::Mouse,
                 source: BatterySource::LogitechHidpp,
                 system_idle_secs: 500,
+                device_active: false,
             },
             || false,
         );
         assert!(!tracker.is_asleep);
+    }
+
+    #[test]
+    fn test_gamepad_stays_awake_while_playing_despite_keyboard_mouse_idle() {
+        let mut tracker = DeviceStateTracker::new(85, false);
+        let start = tracker.last_active;
+
+        // Playing for 10 mins with controller activity, no keyboard/mouse input, no audio,
+        // and quantized battery unchanged at 85% -> must stay awake without checking audio
+        let mut audio_checked = false;
+        tracker.update_with_context(
+            UpdateContext {
+                now: start + Duration::from_secs(600),
+                percentage: 85,
+                is_charging: false,
+                dev_type: DeviceType::Gamepad,
+                source: BatterySource::DualSenseHid,
+                system_idle_secs: 600,
+                device_active: true,
+            },
+            || {
+                audio_checked = true;
+                false
+            },
+        );
+        assert!(!audio_checked);
+        assert!(!tracker.is_asleep);
+
+        // Cutscene for 25 mins (no controller input, no kb/mouse, game audio playing) -> stays awake
+        tracker.update_with_context(
+            UpdateContext {
+                now: start + Duration::from_secs(2100),
+                percentage: 85,
+                is_charging: false,
+                dev_type: DeviceType::Gamepad,
+                source: BatterySource::DualSenseHid,
+                system_idle_secs: 2100,
+                device_active: false,
+            },
+            || true,
+        );
+        assert!(!tracker.is_asleep);
+
+        // Audio stops and controller untouched for 10 mins -> still awake (< 20 min timeout)
+        tracker.update_with_context(
+            UpdateContext {
+                now: start + Duration::from_secs(2700),
+                percentage: 85,
+                is_charging: false,
+                dev_type: DeviceType::Gamepad,
+                source: BatterySource::DualSenseHid,
+                system_idle_secs: 2700,
+                device_active: false,
+            },
+            || false,
+        );
+        assert!(!tracker.is_asleep);
+
+        // Untouched for >= 20 mins with no audio and no kb/mouse -> enters sleep mode
+        tracker.update_with_context(
+            UpdateContext {
+                now: start + Duration::from_secs(3300),
+                percentage: 85,
+                is_charging: false,
+                dev_type: DeviceType::Gamepad,
+                source: BatterySource::DualSenseHid,
+                system_idle_secs: 3300,
+                device_active: false,
+            },
+            || false,
+        );
+        assert!(tracker.is_asleep);
+
+        // User picks up controller / presses a button -> immediately wakes up
+        tracker.update_with_context(
+            UpdateContext {
+                now: start + Duration::from_secs(3310),
+                percentage: 85,
+                is_charging: false,
+                dev_type: DeviceType::Gamepad,
+                source: BatterySource::DualSenseHid,
+                system_idle_secs: 3310,
+                device_active: true,
+            },
+            || false,
+        );
+        assert!(!tracker.is_asleep);
+
+        // Battery step drop (85% -> 75%) while system is idle resets activity timer and keeps awake
+        tracker.update_with_context(
+            UpdateContext {
+                now: start + Duration::from_secs(4600),
+                percentage: 75,
+                is_charging: false,
+                dev_type: DeviceType::Gamepad,
+                source: BatterySource::DualSenseHid,
+                system_idle_secs: 4600,
+                device_active: false,
+            },
+            || false,
+        );
+        assert!(!tracker.is_asleep);
+    }
+
+    #[test]
+    fn test_bluetooth_gamepad_stays_awake_on_stagnant_battery() {
+        for source in [BatterySource::BluetoothGatt, BatterySource::WindowsPnp] {
+            let mut tracker = DeviceStateTracker::new(75, false);
+            let start = tracker.last_active;
+
+            tracker.update_with_context(
+                UpdateContext {
+                    now: start + Duration::from_secs(2400),
+                    percentage: 75,
+                    is_charging: false,
+                    dev_type: DeviceType::Gamepad,
+                    source,
+                    system_idle_secs: 2400,
+                    device_active: false,
+                },
+                || false,
+            );
+            assert!(
+                !tracker.is_asleep,
+                "Connected Bluetooth gamepad ({source:?}) must not enter sleep mode on stagnant battery"
+            );
+        }
+    }
+
+    #[test]
+    fn test_device_activity_registry_tracks_age() {
+        let id = "test_gamepad_activity_registry";
+        let base = Instant::now();
+        record_device_activity_at(id, base);
+        assert_eq!(recent_device_activity_secs(id, base + Duration::from_secs(45)), Some(45));
+        assert!(recent_device_activity_secs(id, base + Duration::from_secs(45)).is_some_and(|a| a < 120));
+        assert!(!recent_device_activity_secs(id, base + Duration::from_secs(120)).is_some_and(|a| a < 120));
     }
 }
