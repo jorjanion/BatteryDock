@@ -196,9 +196,10 @@ impl DeviceStateTracker {
             });
         }
 
-        // Keep maximum 60 minutes of history
+        // Keep maximum 2 hours of history (allows coarse quantized devices like DualSense
+        // to capture multiple 10% transitions within the window).
         while let Some(front) = self.samples.front() {
-            if now.duration_since(front.timestamp) > Duration::from_secs(3600)
+            if now.duration_since(front.timestamp) > Duration::from_secs(7200)
                 && self.samples.len() > 10
             {
                 self.samples.pop_front();
@@ -220,6 +221,73 @@ impl DeviceStateTracker {
         self.samples.iter().skip(start_idx)
     }
 
+    fn empirical_rate_per_sec(&self, is_charging: bool) -> Option<(f64, bool)> {
+        let mut iter = self.contiguous_samples(is_charging);
+        let first = iter.next()?;
+        let mut prev = first;
+        let mut last = first;
+        let mut transitions: usize = 0;
+        let mut max_step: u8 = 0;
+        let mut first_transition: Option<&HistorySample> = None;
+        let mut last_transition: Option<&HistorySample> = None;
+
+        for sample in iter {
+            let step = if is_charging {
+                sample.percentage.saturating_sub(prev.percentage)
+            } else {
+                prev.percentage.saturating_sub(sample.percentage)
+            };
+            if step > 0 {
+                transitions += 1;
+                max_step = max_step.max(step);
+                if first_transition.is_none() {
+                    first_transition = Some(sample);
+                }
+                last_transition = Some(sample);
+            }
+            prev = sample;
+            last = sample;
+        }
+
+        // Quantized sensors (e.g. DualSense 10% steps, Nintendo 30%, Bluetooth 10%) only reveal
+        // the arbitrary remaining slice of the initial bucket on their first transition.
+        // Require at least two transitions and measure between the first and latest transition.
+        let (start, end, is_quantized) = if max_step >= 5 {
+            if transitions < 2 {
+                return None;
+            }
+            (first_transition?, last_transition?, true)
+        } else {
+            (first, last, false)
+        };
+
+        let pct_delta = if is_charging {
+            end.percentage.checked_sub(start.percentage)?
+        } else {
+            start.percentage.checked_sub(end.percentage)?
+        };
+        if pct_delta == 0 {
+            return None;
+        }
+
+        let elapsed_secs = end.timestamp.saturating_duration_since(start.timestamp).as_secs();
+        if elapsed_secs < 60 {
+            return None;
+        }
+
+        let rate_per_sec = (pct_delta as f64) / (elapsed_secs as f64);
+        if rate_per_sec <= 0.0 {
+            return None;
+        }
+
+        let high_confidence = if is_quantized {
+            elapsed_secs >= 300
+        } else {
+            pct_delta >= 2 && elapsed_secs >= 300
+        };
+        Some((rate_per_sec, high_confidence))
+    }
+
     pub fn estimate_minutes(
         &self,
         percentage: u8,
@@ -233,25 +301,9 @@ impl DeviceStateTracker {
             let remaining_pct = (100 - percentage) as u32;
 
             // Check if we have empirical charging rate within the current charging session
-            let mut empirical_rate = None;
-            let mut seg = self.contiguous_samples(true);
-            if let Some(first) = seg.next() {
-                if let Some(last) = seg.last() {
-                    if last.percentage > first.percentage {
-                        let elapsed_secs = last.timestamp.duration_since(first.timestamp).as_secs();
-                        if elapsed_secs >= 60 {
-                            let pct_gain = (last.percentage - first.percentage) as f64;
-                            let rate_per_sec = pct_gain / elapsed_secs as f64;
-                            if rate_per_sec > 0.0 {
-                                let secs_left = (remaining_pct as f64) / rate_per_sec;
-                                empirical_rate = Some((secs_left / 60.0).round() as u32);
-                            }
-                        }
-                    }
-                }
-            }
-
-            if let Some(mins) = empirical_rate {
+            if let Some((rate_per_sec, _)) = self.empirical_rate_per_sec(true) {
+                let secs_left = (remaining_pct as f64) / rate_per_sec;
+                let mins = (secs_left / 60.0).round() as u32;
                 return Some(mins.clamp(2, 360));
             }
 
@@ -264,26 +316,10 @@ impl DeviceStateTracker {
             }
 
             // Check if we have empirical discharge rate within the current discharging session
-            let mut empirical_rate: Option<(u32, bool)> = None;
-            let mut seg = self.contiguous_samples(false);
-            if let Some(first) = seg.next() {
-                if let Some(last) = seg.last() {
-                    if first.percentage > last.percentage {
-                        let elapsed_secs = last.timestamp.duration_since(first.timestamp).as_secs();
-                        if elapsed_secs >= 60 {
-                            let pct_drop = (first.percentage - last.percentage) as f64;
-                            let rate_per_sec = pct_drop / elapsed_secs as f64;
-                            if rate_per_sec > 0.0 {
-                                let secs_left = (percentage as f64) / rate_per_sec;
-                                let high_confidence = (first.percentage - last.percentage) >= 2
-                                    && elapsed_secs >= 300;
-                                empirical_rate =
-                                    Some(((secs_left / 60.0).round() as u32, high_confidence));
-                            }
-                        }
-                    }
-                }
-            }
+            let empirical_rate = self.empirical_rate_per_sec(false).map(|(rate_per_sec, high_conf)| {
+                let secs_left = (percentage as f64) / rate_per_sec;
+                ((secs_left / 60.0).round() as u32, high_conf)
+            });
 
             // Baseline hours per device category
             let baseline_hours = match dev_type {
@@ -812,31 +848,21 @@ mod tests {
             || false,
         );
 
-        // Plug in charger at 78%, then charge to 88% in 5 minutes (2%/min -> 12% left = 6 mins)
-        tracker.update_with_context(
-            UpdateContext {
-                now: start + Duration::from_secs(660),
-                percentage: 78,
-                is_charging: true,
-                dev_type: DeviceType::Mouse,
-                source: BatterySource::LogitechHidpp,
-                system_idle_secs: 0,
-                device_active: false,
-            },
-            || false,
-        );
-        tracker.update_with_context(
-            UpdateContext {
-                now: start + Duration::from_secs(960),
-                percentage: 88,
-                is_charging: true,
-                dev_type: DeviceType::Mouse,
-                source: BatterySource::LogitechHidpp,
-                system_idle_secs: 0,
-                device_active: false,
-            },
-            || false,
-        );
+        // Plug in charger at 78%, then charge in fine steps to 88% in 5 minutes (2%/min -> 12% left = 6 mins)
+        for (offset_secs, pct) in [(660, 78), (720, 80), (780, 82), (840, 84), (900, 86), (960, 88)] {
+            tracker.update_with_context(
+                UpdateContext {
+                    now: start + Duration::from_secs(offset_secs),
+                    percentage: pct,
+                    is_charging: true,
+                    dev_type: DeviceType::Mouse,
+                    source: BatterySource::LogitechHidpp,
+                    system_idle_secs: 0,
+                    device_active: false,
+                },
+                || false,
+            );
+        }
         assert_eq!(
             tracker.estimate_minutes(88, true, DeviceType::Mouse),
             Some(6)
@@ -872,6 +898,53 @@ mod tests {
             .estimate_minutes(86, false, DeviceType::Mouse)
             .unwrap();
         assert!(est < 1000, "Expected post-unplug empirical rate, got {est}");
+    }
+
+    #[test]
+    fn test_quantized_battery_waits_for_full_bucket_interval() {
+        let mut tracker = DeviceStateTracker::new(85, false);
+        let start = tracker.last_active;
+
+        // First quantized 10% drop after only 5 minutes (arbitrary partial initial bucket)
+        tracker.update_with_context(
+            UpdateContext {
+                now: start + Duration::from_secs(300),
+                percentage: 75,
+                is_charging: false,
+                dev_type: DeviceType::Gamepad,
+                source: BatterySource::DualSenseHid,
+                system_idle_secs: 300,
+                device_active: true,
+            },
+            || false,
+        );
+        // Must stay on smooth baseline (75% of 12h = 540 min) instead of plunging to ~113 min
+        assert_eq!(
+            tracker.estimate_minutes(75, false, DeviceType::Gamepad),
+            Some(540)
+        );
+
+        // Second quantized 10% drop 40 minutes later (true bucket rate: 10% / 40 min -> 260 min for 65%)
+        tracker.update_with_context(
+            UpdateContext {
+                now: start + Duration::from_secs(2700),
+                percentage: 65,
+                is_charging: false,
+                dev_type: DeviceType::Gamepad,
+                source: BatterySource::DualSenseHid,
+                system_idle_secs: 2700,
+                device_active: true,
+            },
+            || false,
+        );
+        // Baseline for 65% of 12h = 468 min; empirical = 260 min; 0.85*260 + 0.15*468 = 291 min
+        let est = tracker
+            .estimate_minutes(65, false, DeviceType::Gamepad)
+            .unwrap();
+        assert!(
+            (285..=298).contains(&est),
+            "Expected ~291 min blended full-bucket estimate, got {est}"
+        );
     }
 
     #[test]
