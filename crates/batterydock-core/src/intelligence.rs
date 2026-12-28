@@ -137,16 +137,16 @@ impl DeviceStateTracker {
                         self.is_asleep = true;
                     }
                 }
-                DeviceType::Gamepad => {
-                    // Gamepad input does not reset Windows GetLastInputInfo(), and controllers
-                    // such as PlayStation DualSense report battery in coarse quantized steps.
+                DeviceType::Gamepad | DeviceType::Wheel | DeviceType::VRHeadset => {
+                    // Gaming/immersion peripherals (gamepads, wheels, VR headsets) do not reset
+                    // Windows GetLastInputInfo(), and many report battery in coarse steps.
                     // Keep awake while controller input/motion is reported, keyboard/mouse are
-                    // active, or system audio (e.g. game/cutscene) is playing.
+                    // active, or system audio (e.g. game/VR/cutscene) is playing.
                     if device_active || system_idle_secs < 120 || audio_playback_active() {
                         self.last_active = now;
                         self.is_asleep = false;
                     } else if is_bluetooth_source(source) {
-                        // Connected Bluetooth gamepads disappear when powered off or disconnected.
+                        // Connected Bluetooth peripherals disappear when powered off or disconnected.
                         self.last_active = now;
                         self.is_asleep = false;
                     } else if system_idle_secs >= 1200
@@ -174,7 +174,7 @@ impl DeviceStateTracker {
                     }
                 }
                 _ => {
-                    // Other non-Bluetooth peripherals (VR, Wheel, Camera, Unknown)
+                    // Other non-Bluetooth peripherals (Camera, Phone, Unknown)
                     if system_idle_secs < 120 {
                         self.last_active = now;
                         self.is_asleep = false;
@@ -1128,6 +1128,47 @@ mod tests {
             est < 1000,
             "Sleep interval should not inflate active estimate, got {est}"
         );
+    }
+
+    #[test]
+    fn test_wheel_and_vr_stay_awake_while_audio_is_playing() {
+        for dev_type in [DeviceType::Wheel, DeviceType::VRHeadset] {
+            let mut tracker = DeviceStateTracker::new(70, false);
+            let start = tracker.last_active;
+
+            // Playing in VR or racing with a wheel for 30 mins without touching kb/mouse
+            tracker.update_with_context(
+                UpdateContext {
+                    now: start + Duration::from_secs(1800),
+                    percentage: 70,
+                    is_charging: false,
+                    dev_type,
+                    source: BatterySource::GenericHid,
+                    system_idle_secs: 1800,
+                    device_active: false,
+                },
+                || true,
+            );
+            assert!(
+                !tracker.is_asleep,
+                "{dev_type:?} must stay awake while game audio is playing"
+            );
+
+            // Audio stops and remains idle for 20+ mins -> sleeps
+            tracker.update_with_context(
+                UpdateContext {
+                    now: start + Duration::from_secs(3100),
+                    percentage: 70,
+                    is_charging: false,
+                    dev_type,
+                    source: BatterySource::GenericHid,
+                    system_idle_secs: 3100,
+                    device_active: false,
+                },
+                || false,
+            );
+            assert!(tracker.is_asleep);
+        }
     }
 
     #[test]
