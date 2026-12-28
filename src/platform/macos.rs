@@ -86,7 +86,7 @@ pub fn acquire_single_instance(name: &str) -> (bool, Option<SingleInstanceGuard>
     if ensure_private_dir(&dir).is_err() {
         return (false, None);
     }
-    let lock_path = dir.join(format!("{}.lock", name.replace('\\', "_").replace('/', "_")));
+    let lock_path = dir.join(format!("{}.lock", name.replace(['\\', '/'], "_")));
 
     let file = match fs::OpenOptions::new()
         .read(true)

@@ -410,6 +410,7 @@ pub fn is_primary_mouse_button_down() -> bool {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
 pub enum DockContextMenuAction {
     Settings,
     Refresh,
@@ -494,15 +495,12 @@ pub use crate::ui::macos_taskbar::{
     apply_overlay_ex_style, ensure_window_above_monitor_taskbar, ensure_window_above_taskbar,
     ensure_window_topmost_standalone, get_active_foreground_monitor_info, get_cursor_physical_pos,
     get_window_physical_rect, is_hotkey_currently_pressed, is_primary_mouse_button_down,
-    is_window_visible_win32, make_window_transparent, set_window_physical_pos,
-    set_window_physical_rect, set_window_visible_noactivate, show_dock_context_menu,
+    is_window_visible_win32, set_window_physical_pos, set_window_physical_rect,
+    set_window_visible_noactivate, show_dock_context_menu,
 };
 
 #[cfg(not(any(windows, target_os = "macos")))]
 pub fn apply_overlay_ex_style(_hwnd_val: isize) {}
-
-#[cfg(not(any(windows, target_os = "macos")))]
-pub fn make_window_transparent(_hwnd_val: isize) {}
 
 #[cfg(not(any(windows, target_os = "macos")))]
 pub fn ensure_window_above_taskbar(_our_hwnd_val: isize, _tb_hwnd_val: isize) {}

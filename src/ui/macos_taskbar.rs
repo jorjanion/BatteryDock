@@ -310,24 +310,6 @@ pub fn apply_overlay_ex_style(hwnd_val: isize) {
     });
 }
 
-pub fn make_window_transparent(hwnd_val: isize) {
-    if hwnd_val == 0 {
-        return;
-    }
-    run_on_main_thread(move || unsafe {
-        let win = hwnd_val as *mut AnyObject;
-        if win.is_null() {
-            return;
-        }
-        let _: () = msg_send![win, setOpaque: false];
-        let _: () = msg_send![win, setHasShadow: false];
-        if let Some(ns_color_cls) = AnyClass::get(c"NSColor") {
-            let clear: *mut AnyObject = msg_send![ns_color_cls, clearColor];
-            let _: () = msg_send![win, setBackgroundColor: clear];
-        }
-    });
-}
-
 pub fn ensure_window_above_taskbar(our_hwnd_val: isize, _tb_hwnd_val: isize) {
     if our_hwnd_val == 0 {
         return;

@@ -17,11 +17,13 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use ui::dock::DockOverlay;
+#[cfg(windows)]
+use ui::taskbar::make_window_transparent;
 use ui::taskbar::{
     apply_overlay_ex_style, calculate_overlay_physical_rect, ensure_window_above_monitor_taskbar,
     ensure_window_topmost_standalone, get_active_foreground_monitor_info,
-    is_hotkey_currently_pressed, is_window_visible_win32, make_window_transparent,
-    set_window_physical_rect, set_window_visible_noactivate, TaskbarGeometry, RECT,
+    is_hotkey_currently_pressed, is_window_visible_win32, set_window_physical_rect,
+    set_window_visible_noactivate, TaskbarGeometry, RECT,
 };
 use ui::tray::SystemTray;
 

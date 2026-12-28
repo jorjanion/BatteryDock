@@ -55,6 +55,7 @@ unsafe extern "system" fn monitor_enum_proc(
 }
 
 #[cfg(not(windows))]
+#[allow(clippy::upper_case_acronyms)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RECT {
     pub left: i32,
@@ -717,6 +718,7 @@ impl TaskbarGeometry {
         }
     }
 
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn fallback_taskbar_rect_for_monitor(rc_mon: RECT, rc_work: RECT, dpi_scale: f32) -> RECT {
         if rc_work.bottom < rc_mon.bottom {
             RECT {

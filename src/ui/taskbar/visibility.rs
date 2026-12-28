@@ -35,12 +35,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
 pub struct CandidateWindowRect {
     pub rect: RECT,
     pub is_menu_or_tooltip: bool,
 }
 
 #[derive(Debug, Clone)]
+#[cfg_attr(not(windows), allow(dead_code))]
 pub struct MonitorVisibilityInput {
     pub monitor_rect: RECT,
     pub taskbar_rect: Option<RECT>,
@@ -53,6 +55,7 @@ pub struct MonitorVisibilityInput {
 }
 
 #[inline]
+#[cfg_attr(not(windows), allow(dead_code))]
 fn rect_intersection(a: RECT, b: RECT) -> Option<RECT> {
     let left = a.left.max(b.left);
     let top = a.top.max(b.top);
@@ -71,6 +74,7 @@ fn rect_intersection(a: RECT, b: RECT) -> Option<RECT> {
 }
 
 #[inline]
+#[cfg_attr(not(windows), allow(dead_code))]
 fn rect_covers_monitor(win: RECT, monitor: RECT) -> bool {
     const TOL: i32 = 2;
     win.left <= monitor.left + TOL
@@ -82,6 +86,7 @@ fn rect_covers_monitor(win: RECT, monitor: RECT) -> bool {
 /// Pure, testable visibility evaluator:
 /// Returns `true` when BatteryDock should be VISIBLE (taskbar visible and unobstructed),
 /// and `false` when it should be HIDDEN (taskbar hidden/auto-hid/obscured or fullscreen app active).
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn evaluate_dock_should_be_visible(input: &MonitorVisibilityInput) -> bool {
     if input.quns_d3d_fullscreen {
         return false;
@@ -272,6 +277,7 @@ unsafe fn is_shell_desktop_or_overlay_class(class_lower: &str) -> bool {
     )
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn is_shell_flyout_exe_and_class(exe_lower: Option<&str>, class_lower: &str) -> bool {
     let Some(exe) = exe_lower else {
         return false;

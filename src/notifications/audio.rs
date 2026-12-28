@@ -1,3 +1,4 @@
+#[cfg(any(windows, test))]
 use std::f32::consts::PI;
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(windows)]
@@ -18,6 +19,7 @@ impl Drop for ChimeGuard {
 /// Generates a gentle, pleasant dual-tone soft chime in memory as a WAV buffer.
 /// Tone 1: 523 Hz (C5) transitioning into 784 Hz (G5) with smooth exponential decay.
 /// Sound is warm, subtle, and calming (never startling).
+#[cfg(any(windows, test))]
 fn generate_soft_chime_wav() -> Vec<u8> {
     let sample_rate = 44100u32;
     let duration_secs = 0.65f32;
@@ -79,6 +81,7 @@ fn generate_soft_chime_wav() -> Vec<u8> {
 
 /// Copies a WAV byte slice into a 2-byte-aligned `Vec<u16>` buffer so passing its pointer to
 /// `PlaySoundW(..., SND_MEMORY | SND_SYNC)` is strictly aligned and outlives synchronous playback.
+#[cfg(any(windows, test))]
 fn wav_bytes_to_aligned_u16(bytes: &[u8]) -> Vec<u16> {
     let mut out = Vec::with_capacity(bytes.len().div_ceil(2));
     for chunk in bytes.chunks(2) {

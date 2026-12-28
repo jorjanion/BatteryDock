@@ -288,7 +288,9 @@ mod macos_tray_bridge {
         static MACOS_TRAY: RefCell<Option<SystemTray>> = const { RefCell::new(None) };
     }
 
-    static LAST_SNAPSHOT: OnceLock<Mutex<(Vec<(String, u8, bool)>, bool)>> = OnceLock::new();
+    type TraySnapshot = (Vec<(String, u8, bool)>, bool);
+
+    static LAST_SNAPSHOT: OnceLock<Mutex<TraySnapshot>> = OnceLock::new();
 
     pub fn register(tray: SystemTray) {
         MACOS_TRAY.with(|cell| {
