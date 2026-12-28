@@ -1,7 +1,9 @@
 use super::{BatterySource, DeviceBattery, DeviceType};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
+
+const POLL_SUSPEND_GAP: Duration = Duration::from_secs(300);
 
 static DEVICE_ACTIVITY: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
 
@@ -53,7 +55,10 @@ pub struct DeviceStateTracker {
 
 impl DeviceStateTracker {
     pub fn new(initial_pct: u8, initial_charging: bool) -> Self {
-        let now = Instant::now();
+        Self::new_at(Instant::now(), initial_pct, initial_charging)
+    }
+
+    fn new_at(now: Instant, initial_pct: u8, initial_charging: bool) -> Self {
         let mut samples = VecDeque::new();
         samples.push_back(HistorySample {
             timestamp: now,
@@ -199,8 +204,8 @@ impl DeviceStateTracker {
         // Keep maximum 2 hours of history (allows coarse quantized devices like DualSense
         // to capture multiple 10% transitions within the window).
         while let Some(front) = self.samples.front() {
-            if now.duration_since(front.timestamp) > Duration::from_secs(7200)
-                && self.samples.len() > 10
+            if now.saturating_duration_since(front.timestamp) > Duration::from_secs(7200)
+                && self.samples.len() > 1
             {
                 self.samples.pop_front();
             } else {
@@ -353,6 +358,7 @@ impl DeviceStateTracker {
 #[derive(Default)]
 pub struct BatteryIntelligence {
     trackers: HashMap<String, DeviceStateTracker>,
+    last_poll: Option<Instant>,
 }
 
 impl BatteryIntelligence {
@@ -363,13 +369,40 @@ impl BatteryIntelligence {
     pub fn process(&mut self, devices: &mut [DeviceBattery]) {
         let now = Instant::now();
         let system_idle_secs = get_system_idle_seconds().unwrap_or(0);
+        self.process_at(devices, now, system_idle_secs, || {
+            is_audio_playback_active().unwrap_or(false)
+        });
+    }
+
+    fn process_at(
+        &mut self,
+        devices: &mut [DeviceBattery],
+        now: Instant,
+        system_idle_secs: u64,
+        mut audio_playback_active: impl FnMut() -> bool,
+    ) {
+        // If there was a long gap between polls (e.g. OS sleep/hibernate), drop stale
+        // session trackers so pre-suspend samples and sleep states do not poison estimates.
+        if self
+            .last_poll
+            .is_some_and(|prev| now.saturating_duration_since(prev) > POLL_SUSPEND_GAP)
+        {
+            self.trackers.clear();
+        }
+        self.last_poll = Some(now);
+
+        // Remove trackers for devices that disconnected (transient misses are already
+        // debounced by BatteryEngine), so reconnecting starts a clean session.
+        let present_ids: HashSet<&str> = devices.iter().map(|d| d.id.as_str()).collect();
+        self.trackers.retain(|id, _| present_ids.contains(id.as_str()));
+
         let mut cached_audio_active: Option<bool> = None;
 
         for dev in devices.iter_mut() {
             let tracker = self
                 .trackers
                 .entry(dev.id.clone())
-                .or_insert_with(|| DeviceStateTracker::new(dev.percentage, dev.is_charging));
+                .or_insert_with(|| DeviceStateTracker::new_at(now, dev.percentage, dev.is_charging));
             let device_active =
                 recent_device_activity_secs(&dev.id, now).is_some_and(|age| age < 120);
 
@@ -383,10 +416,7 @@ impl BatteryIntelligence {
                     system_idle_secs,
                     device_active,
                 },
-                || {
-                    *cached_audio_active
-                        .get_or_insert_with(|| is_audio_playback_active().unwrap_or(false))
-                },
+                || *cached_audio_active.get_or_insert_with(&mut audio_playback_active),
             );
 
             dev.is_asleep = tracker.is_asleep;
@@ -945,6 +975,61 @@ mod tests {
             (285..=298).contains(&est),
             "Expected ~291 min blended full-bucket estimate, got {est}"
         );
+    }
+
+    #[test]
+    fn test_reconnect_and_os_suspend_reset_tracker_and_prune_old_samples() {
+        let mut intel = BatteryIntelligence::new();
+        let t0 = Instant::now();
+        let make_pad = |pct: u8| {
+            DeviceBattery::new(
+                "test_reconnect_pad",
+                "PlayStation DualSense Wireless Controller",
+                DeviceType::Gamepad,
+                pct,
+                false,
+                true,
+                BatterySource::DualSenseHid,
+            )
+        };
+
+        // Initial poll at 85%, then mark asleep via long idle ticks
+        let mut devs = vec![make_pad(85)];
+        intel.process_at(&mut devs, t0, 0, || false);
+        assert!(!devs[0].is_asleep);
+
+        // Simulate disconnect (empty device list)
+        let mut empty = Vec::new();
+        intel.process_at(&mut empty, t0 + Duration::from_secs(10), 10, || false);
+        assert!(intel.trackers.is_empty());
+
+        // Reconnect later while system is idle -> starts fresh awake session, not stale state
+        let mut devs = vec![make_pad(85)];
+        intel.process_at(&mut devs, t0 + Duration::from_secs(20), 1500, || false);
+        assert!(!devs[0].is_asleep);
+
+        // Simulate OS suspend/hibernate gap (> 5 min between polls) -> resets stale pre-sleep samples
+        let mut devs = vec![make_pad(83)];
+        intel.process_at(&mut devs, t0 + Duration::from_secs(14_400), 0, || false);
+        assert_eq!(intel.trackers["test_reconnect_pad"].samples.len(), 1);
+        assert!(!devs[0].is_asleep);
+
+        // Sample pruning drops entries older than 2 hours even when samples.len() <= 10
+        let mut tracker = DeviceStateTracker::new_at(t0, 80, false);
+        tracker.update_with_context(
+            UpdateContext {
+                now: t0 + Duration::from_secs(8000),
+                percentage: 78,
+                is_charging: false,
+                dev_type: DeviceType::Mouse,
+                source: BatterySource::LogitechHidpp,
+                system_idle_secs: 0,
+                device_active: false,
+            },
+            || false,
+        );
+        assert_eq!(tracker.samples.len(), 1);
+        assert_eq!(tracker.samples[0].percentage, 78);
     }
 
     #[test]
