@@ -165,6 +165,13 @@ BatteryDock talks directly to your hardware over HID, WinRT, macOS IOKit, and Bl
 Get the latest version from the **[Releases page](https://github.com/jorjanion/BatteryDock/releases/latest)**:
 
 ### Windows (10 / 11)
+
+**Option A: Windows Package Manager (Winget)**
+```powershell
+winget install jorjanion.BatteryDock
+```
+
+**Option B: Manual Download**
 1. Download **`BatteryDock-Setup-v1.5.5.exe`** (Windows installer), or **`BatteryDock-Windows-Portable.zip`** if you prefer a portable build with no installation.
 2. Run it and optionally enable **Start BatteryDock when Windows boots** in Settings.
 3. BatteryDock will appear on your taskbar next to the clock. Built-in GitHub auto-updates keep you up to date automatically (can be toggled off in Settings).
@@ -260,6 +267,10 @@ BatteryDock is open source and community-driven. Contributions, bug reports, tra
 - **Want to add a brand, protocol, or feature?** Pull requests are very welcome. Fork the repo, run `cargo test --workspace --locked` and `cargo clippy --workspace --locked`, and open a PR.
 
 ---
+
+## Privacy
+
+BatteryDock collects no telemetry and requires no account. See [PRIVACY.md](PRIVACY.md) for details on local storage, battery history, and optional diagnostics export.
 
 ## License
 
